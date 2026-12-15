@@ -1,0 +1,25 @@
+[project]
+name = "chess"
+version = "0.1.0"
+description = "Coronal Hole Extraction with Semantic Segmentation (SDO/AIA 193)"
+readme = "README.md"
+license = "MIT"
+# TensorFlow has no Python 3.15 wheels yet (latest TF publishes up to cp314).
+# Raise this bound once TensorFlow ships cp315 wheels.
+requires-python = ">=3.14,<3.15"
+dependencies = [
+    "tensorflow",
+    "sunpy[all]",
+    "scikit-image",
+    "scikit-learn",
+    "numpy",
+    "astropy",
+    "matplotlib",
+    "pandas",
+    "opencv-python",
+    "fitsio",
+    "hvpy",
+    "requests",
+    "beautifulsoup4",
+    "ipykernel",
+]

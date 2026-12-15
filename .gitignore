@@ -12,3 +12,6 @@ checkpoints/
 trainedUNet_resNet_0/
 trainedUNet_resNet_1/
 
+
+# Python virtual environment (managed by uv)
+.venv/
