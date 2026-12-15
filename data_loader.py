@@ -2,7 +2,7 @@ import numpy as np
 from pathlib import Path
 
 # Define the base directory
-base_path = Path("community_dataset/binary_maps")
+base_path = Path.home() / "data" / "CHESS" / "community_dataset" / "binary_maps"
 
 # Find all matching files.
 # Using glob("*/...") looks exactly one directory level deep.
