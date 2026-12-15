@@ -16,6 +16,12 @@ The graph below illustrates one of our UNet architectures:
 
 ![UNet Graph](images/U-Net_graph_same.png)
 
+### Project updates
+
+This project is being updated to use PyTorch, and until the Main branch is updated, it uses a deprecated version of Tensorflow the python wrapper of the Helioviewer API, hvpy at https://hvpy.readthedocs.io/en/latest/
+Additionally, download helper function will be added to download SPOCA masks using SunPy (https://sunpy.org/) for testing purposes. 
+Currently, the SPOCA masks are downloaded via Sunpy according the example at https://docs.sunpy.org/en/stable/generated/gallery/plotting/overplot_hek_polygon.html
+
 
 ## Authors: 
 - Dr. Raphael Attie @ NASA/GSFC & George Mason University
