@@ -22,4 +22,5 @@ dependencies = [
     "requests",
     "beautifulsoup4",
     "ipykernel",
+    "drms>=0.9.1",
 ]

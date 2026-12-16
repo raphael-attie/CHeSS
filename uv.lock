@@ -419,6 +419,7 @@ source = { virtual = "." }
 dependencies = [
     { name = "astropy" },
     { name = "beautifulsoup4" },
+    { name = "drms" },
     { name = "fitsio" },
     { name = "hvpy" },
     { name = "ipykernel" },
@@ -437,6 +438,7 @@ dependencies = [
 requires-dist = [
     { name = "astropy" },
     { name = "beautifulsoup4" },
+    { name = "drms", specifier = ">=0.9.1" },
     { name = "fitsio" },
     { name = "hvpy" },
     { name = "ipykernel" },
