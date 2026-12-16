@@ -17,8 +17,11 @@ chronological order following SPLIT_PATTERN: of every 7 consecutive selected
 maps, 5 go to training, 1 to validation and 1 to test. Each set therefore
 samples the whole 2010-2015 period evenly.
 
-The sets are directories of relative symlinks to the original FITS files (no
-data is duplicated), indexed by ``index.csv``.
+Layout. Each set has a ``target`` directory of relative symlinks to the selected
+ensemble maps (no data is duplicated) and an ``input`` directory for the
+matching SDO/AIA 193 images, filled afterwards by ``download_aia_fits.py``.
+``index.csv`` lists the selected maps; running this script rewrites it and
+clears the input links, so run ``download_aia_fits.py`` again after it.
 
 Usage: uv run python make_stride_datasets.py [--stride-dir PATH]
 """
@@ -93,17 +96,18 @@ def main():
 
     dataset_dir = stride_dir / DATASET_DIR_NAME
     for split in SPLITS:
-        split_dir = dataset_dir / split
-        split_dir.mkdir(parents=True, exist_ok=True)
-        for stale in split_dir.iterdir():  # links from a previous run
-            if stale.is_symlink():
-                stale.unlink()
-    selected["path"] = selected["split"] + "/" + selected["filename"]
-    for filename, link in zip(selected["filename"], selected["path"]):
+        for kind in ("target", "input"):
+            kind_dir = dataset_dir / split / kind
+            kind_dir.mkdir(parents=True, exist_ok=True)
+            for stale in kind_dir.iterdir():  # links from a previous run
+                if stale.is_symlink():
+                    stale.unlink()
+    selected["target_path"] = selected["split"] + "/target/" + selected["filename"]
+    for filename, link in zip(selected["filename"], selected["target_path"]):
         link_path = dataset_dir / link
         link_path.symlink_to(os.path.relpath(fits_dir / filename, link_path.parent))
 
-    columns = ["filename", "split", "path", "date_obs",
+    columns = ["filename", "split", "target_path", "date_obs",
                "ch_disk_fraction", "min_confidence", "max_confidence"]
     selected[columns].to_csv(dataset_dir / "index.csv", index=False, float_format="%.6f")
 
