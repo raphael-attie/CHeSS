@@ -63,15 +63,18 @@ def closest_run(aia_time):
     return result[in_run], result.raw[in_run]
 
 
-def rasterize(events, aia_map):
-    """Binary mask of the SPoCA polygons on the pixel grid of aia_map, at its date."""
-    mask = np.zeros(aia_map.data.shape, dtype=np.uint8)
-    for boundary, end_time in zip(events["hpc_boundcc"], events["event_endtime"]):
-        # Same solar radius as the AIA map, so that no vertex falls off its sphere.
-        frame = Helioprojective(obstime=end_time, observer="earth", rsun=aia_map.rsun_meters)
-        boundary = SkyCoord(boundary.Tx, boundary.Ty, frame=frame)
+def rasterize(polygons, end_time, target_map):
+    """Binary mask of SPoCA polygons on the pixel grid of target_map, at its date.
+
+    polygons: (Tx, Ty) vertices of each coronal hole, helioprojective angles seen
+    from Earth at end_time, the event_endtime of the SPoCA run.
+    """
+    mask = np.zeros(target_map.data.shape, dtype=np.uint8)
+    # Same solar radius as the target map, so that no vertex falls off its sphere.
+    frame = Helioprojective(obstime=end_time, observer="earth", rsun=target_map.rsun_meters)
+    for tx, ty in polygons:
         with propagate_with_solar_surface():
-            x, y = aia_map.world_to_pixel(boundary)
+            x, y = target_map.world_to_pixel(SkyCoord(tx, ty, frame=frame))
         on_disk = np.isfinite(x.value) & np.isfinite(y.value)
         rows, columns = polygon(y.value[on_disk], x.value[on_disk], mask.shape)
         mask[rows, columns] = 1
@@ -97,9 +100,10 @@ def process(dataset_dir, row):
     header["SPOCA_T"] = (run_time.isot, "time of the AIA image SPoCA segmented")
     header["NREGIONS"] = (len(events), "number of SPoCA coronal holes")
     header["HISTORY"] = "HEK hpc_boundcc polygons rotated differentially to DATE-OBS and filled"
+    polygons = [(boundary.Tx, boundary.Ty) for boundary in events["hpc_boundcc"]]
     mask_path = spoca_dir / f"{stem}_SPoCA_mask.fits"
     fits.HDUList(
-        [fits.PrimaryHDU(), fits.CompImageHDU(rasterize(events, aia_map), header)]
+        [fits.PrimaryHDU(), fits.CompImageHDU(rasterize(polygons, run_time, aia_map), header)]
     ).writeto(mask_path, overwrite=True)
 
     return dict(
