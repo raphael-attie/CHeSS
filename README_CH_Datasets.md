@@ -30,6 +30,7 @@ CH_Datasets/
 │   │                          <date>_HMI_M.fits          HMI line-of-sight magnetogram
 │   ├── input_lev1/            <date>_AIA_193_lev1.fits   the same AIA exposure, JSOC level 1
 │   ├── target/                <date>_ensemble_map.fits   STRIDE-CH confidence map
+│   ├── target_union/          <date>_union_map.fits      union of the STRIDE and SPoCA coronal holes
 │   └── spoca/                 <date>_SPoCA_events.json   SPoCA coronal holes from the HEK
 │                              <date>_SPoCA_mask.fits     the same, filled on the AIA grid
 ├── validation/                same layout
@@ -260,6 +261,50 @@ Things to know before using them:
   offset is 60 minutes in the median and at most 2 hours, except for 2011-06-28
   (2 h 16 min) and 2011-10-03 (2 h 02 min) where a run is missing.
 
+## Union targets (STRIDE or SPoCA)
+
+`<split>/target_union/<date>_union_map.fits` is an alternative target that
+combines the two segmentations, made by `make_union_targets.py` of the CHeSS
+repository. SPoCA follows the dark areas of the 193 Å images more closely and
+is usually wider, while STRIDE includes some areas SPoCA misses. The image
+(5000 x 5000 `uint8`, compressed, in extension 1) keeps the two sources apart:
+
+| Value | Meaning |
+|---|---|
+| 0 | no coronal hole, and everything outside the disk |
+| 1 | STRIDE only (confidence ≥ 0.9) |
+| 2 | SPoCA only |
+| 3 | both |
+
+The union is `data > 0`; `data & 1` is the thresholded STRIDE map and
+`data & 2` the SPoCA mask.
+
+- **Reference time.** `DATE-OBS` is the time of the SPoCA run (`SPOCA_T`, the
+  AIA image SPoCA segmented), not the time of the SOLIS scan. The SPoCA polygons
+  are filled as the HEK gives them, without rotation. The STRIDE map, taken
+  `DT_STRID` seconds from it (an hour in the median, up to 2 h 15 min), is
+  rotated differentially to that time, with nearest-neighbour resampling.
+- **Grid.** The one of the HelioCloud level 2 files: 0.5 arcsec pixels, north
+  up, Sun centre at `CRPIX1 = CRPIX2 = 2500.5`, `RSUN_REF` 696 Mm. The observer
+  is Earth, as for the HEK coordinates, which differs from SDO by less than
+  0.3 arcsec at the limb.
+- **The inputs of `input/` are not at this time.** They were chosen closest to
+  the SOLIS scan, so they are up to two hours away from the union map. To train
+  on the union targets, either download the HelioCloud AIA (and HMI) images
+  closest to `spoca_time`, which then overlay the union map pixel for pixel
+  (HMI: crop `[452:4548, 452:4548]`), or reproject the union map to the
+  existing inputs as described below for the STRIDE targets.
+- **Limits inherited from the sources.** The SPoCA outlines are coarse polygons
+  (see above), and the STRIDE regions below the 0.9 confidence are left out.
+- **How much the two sources agree.** Over the 117 maps the union covers 4.1 %
+  of the disk in the median, against 2.0 % for the STRIDE maps alone
+  (all confidences). The intersection over union of the two sources is 0.18 in
+  the median and at most 0.63, and they do not overlap at all on 14 dates, so
+  the union is a markedly different target from either source
+  (`stride_spoca_iou` and `union_disk_fraction` in `index.csv`).
+- **Header.** `STRIDE_T`, `STRIDEFN`, `SPOCAFN`, `NSPOCA` and `CONF_THR` record
+  where each map comes from.
+
 ## Selection
 
 A map is selected when
@@ -429,6 +474,9 @@ Areas are pixel counts in the image plane (not corrected for projection). The
 | `aia_t_obs` | Middle of the AIA exposure (UT), `T_OBS` of its header. |
 | `aia_minus_solis_s` | `aia_t_obs` minus `solis_mid_scan`, in seconds. |
 | `aia_exptime_s` | AIA exposure time in seconds (`EXPTIME`). The AIA image is in DN, not DN/s. |
+| `union_path` | Path of the union target, relative to this directory (`<split>/target_union/<date>_union_map.fits`). |
+| `union_disk_fraction` | Fraction of the solar disk covered by the union (STRIDE ≥ 0.9 or SPoCA). |
+| `stride_spoca_iou` | Intersection over union of the thresholded STRIDE map and the SPoCA mask, at the SPoCA time. |
 | `aia_lev1_path` | Path of the JSOC level 1 image of the same exposure (`<split>/input_lev1/<date>_AIA_193_lev1.fits`). |
 | `aia_lev1_t_rec` | `T_REC` of that record in `aia.lev1_euv_12s` (start of its 12 s slot). |
 | `aia_lev1_quality` | `QUALITY` of that record. |
