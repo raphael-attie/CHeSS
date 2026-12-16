@@ -18,7 +18,10 @@ For a sample of maps of one set, spread over the whole period, this script:
   3. plots the same contours on the two original STRIDE inputs: the SOLIS He I
      1083 nm image (same pixel grid as the CH map, no reprojection) and the
      SOLIS 630.15 nm magnetogram of the same day, usually taken a few hours
-     apart, onto which the CH map is reprojected like for AIA.
+     apart, onto which the CH map is reprojected like for AIA,
+  4. adds on every panel the contours of the coronal holes SPoCA found on an
+     AIA 193 image within about two hours (mask of ``download_spoca_hek.py``,
+     on the AIA pixel grid, reprojected like the CH map on the SOLIS images).
 
 Usage: uv run python overlay_stride_on_aia.py [--stride-dir PATH]
            [--split train|validation|test] [-n 12] [--figures-dir PATH]
@@ -44,7 +47,7 @@ from sunpy.coordinates import get_earth, propagate_with_solar_surface
 
 from make_stride_datasets import CONFIDENCE_THRESHOLD, DATASET_DIR_NAME, DEFAULT_STRIDE_DIR
 
-HIGH_COLOR, LOW_COLOR = "cyan", "magenta"
+HIGH_COLOR, LOW_COLOR, SPOCA_COLOR = "cyan", "magenta", "yellow"
 
 
 def load_ch_map(path):
@@ -81,7 +84,7 @@ def load_magnetogram(mag_dir, stem, ch_map):
 
 
 def reproject_ch_map(ch_map, target_map):
-    """Confidence map resampled on the pixel grid of target_map, as seen at its date."""
+    """Confidence map (or SPoCA mask) resampled on the pixel grid of target_map, as seen at its date."""
     # Both maps must place the surface at the same radius, or the reprojection
     # shifts features near the limb (SOLIS: 695.7 Mm, AIA: 696 Mm).
     ch_map = sunpy.map.Map(ch_map.data, {**ch_map.meta, "rsun_ref": target_map.meta["rsun_ref"]})
@@ -91,15 +94,17 @@ def reproject_ch_map(ch_map, target_map):
     return out.data
 
 
-def add_contours(ax, confidence):
+def add_contours(ax, confidence, spoca_mask):
     high = confidence >= CONFIDENCE_THRESHOLD
     low = (confidence > 0) & ~high
+    ax.contour(spoca_mask > 0, levels=[0.5], colors=SPOCA_COLOR, linewidths=1.2)
     ax.contour(low, levels=[0.5], colors=LOW_COLOR, linewidths=1.2)
     ax.contour(high, levels=[0.5], colors=HIGH_COLOR, linewidths=1.2)
     ax.legend(
         handles=[
-            Line2D([], [], color=HIGH_COLOR, label=f"CH confidence ≥ {CONFIDENCE_THRESHOLD}"),
-            Line2D([], [], color=LOW_COLOR, label=f"CH confidence < {CONFIDENCE_THRESHOLD}"),
+            Line2D([], [], color=HIGH_COLOR, label=f"STRIDE CH confidence ≥ {CONFIDENCE_THRESHOLD}"),
+            Line2D([], [], color=LOW_COLOR, label=f"STRIDE CH confidence < {CONFIDENCE_THRESHOLD}"),
+            Line2D([], [], color=SPOCA_COLOR, label="SPoCA CH (HEK)"),
         ],
         loc="lower right",
     )
@@ -109,7 +114,7 @@ def offset(map_, ch_map):
     return f"Δt = {(map_.date - ch_map.date).to_value(u.s):+.0f} s"
 
 
-def plot_overlay(ch_map, aia_map, he_map, mag_map, png_path):
+def plot_overlay(ch_map, aia_map, he_map, mag_map, spoca_map, png_path):
     def date(m):
         return m.date.strftime("%Y-%m-%d %H:%M:%S")
 
@@ -118,7 +123,7 @@ def plot_overlay(ch_map, aia_map, he_map, mag_map, png_path):
     ax = fig.add_subplot(1, 3, 1, projection=aia_map)
     rate_map = aia_map / aia_map.exposure_time
     rate_map.plot(axes=ax, cmap="sdoaia193", norm=LogNorm(20, 5000, clip=True))  # DN/s
-    add_contours(ax, reproject_ch_map(ch_map, aia_map))
+    add_contours(ax, reproject_ch_map(ch_map, aia_map), spoca_map.data)
     ax.set_title(
         f"STRIDE-CH reprojected to AIA 193 level 2 {date(aia_map)}, {offset(aia_map, ch_map)}"
     )
@@ -126,12 +131,12 @@ def plot_overlay(ch_map, aia_map, he_map, mag_map, png_path):
     # Display ranges of the STRIDE report: +/- 100 mA (He I), +/- 50 G (magnetogram).
     ax = fig.add_subplot(1, 3, 2, projection=he_map)
     he_map.plot(axes=ax, cmap="gray", norm=plt.Normalize(-100, 100))
-    add_contours(ax, ch_map.data)
+    add_contours(ax, ch_map.data, reproject_ch_map(spoca_map, he_map))
     ax.set_title(f"STRIDE-CH on its SOLIS He I 1083 nm input, mid-scan {date(he_map)}")
 
     ax = fig.add_subplot(1, 3, 3, projection=mag_map)
     mag_map.plot(axes=ax, cmap="gray", norm=plt.Normalize(-50, 50))
-    add_contours(ax, reproject_ch_map(ch_map, mag_map))
+    add_contours(ax, reproject_ch_map(ch_map, mag_map), reproject_ch_map(spoca_map, mag_map))
     ax.set_title(
         f"STRIDE-CH reprojected to SOLIS magnetogram {date(mag_map)}, {offset(mag_map, ch_map)}"
     )
@@ -168,8 +173,10 @@ def main():
         he_data = first_plane(fits.getdata(args.stride_dir / "In" / "He" / f"{stem}.fts"))
         he_map = sunpy.map.Map(he_data, ch_map.meta)
         mag_map = load_magnetogram(args.stride_dir / "In" / "Mag", stem, ch_map)
+        # The SPoCA mask is on the pixel grid of the AIA image, at its date.
+        spoca_map = sunpy.map.Map(fits.getdata(dataset_dir / row.spoca_mask_path, 1), aia_map.meta)
         png_path = figures_dir / f"{stem}_CH_on_AIA_193.png"
-        offsets = plot_overlay(ch_map, aia_map, he_map, mag_map, png_path)
+        offsets = plot_overlay(ch_map, aia_map, he_map, mag_map, spoca_map, png_path)
         print(f"{png_path.name}: AIA {offsets[0]}, magnetogram {offsets[1]}")
 
 
