@@ -1,21 +1,20 @@
-"""Overlay STRIDE-CH ensemble maps on SDO/AIA 193 JPEG2000 images.
+"""Overlay STRIDE-CH ensemble maps on their SDO/AIA 193 inputs.
 
-The ensemble maps were derived from ground-based SOLIS/VSM He I 1083 nm scans
-and live on the SOLIS pixel grid (2048x2048, ~1 arcsec/pixel, seen from Earth).
-AIA observes from geosynchronous orbit with a different plate scale (4096x4096,
-~0.6 arcsec/pixel), a slightly different apparent solar radius and at a
-slightly different time, so the coronal hole (CH) maps cannot be overlaid pixel
-for pixel.
+The ensemble maps (targets of ``CH_Datasets``) were derived from ground-based
+SOLIS/VSM He I 1083 nm scans and live on the SOLIS pixel grid (2048x2048,
+~1 arcsec/pixel, seen from Earth). The AIA level 2 images (inputs, see
+``download_aia_fits.py``) are taken from geosynchronous orbit with a different
+plate scale (5000x5000, 0.5 arcsec/pixel) and solar radius convention, and at
+a slightly different time, so the coronal hole (CH) maps cannot be overlaid
+pixel for pixel. ``CH_Datasets/README.md`` lists these differences.
 
 For a sample of maps of one set, spread over the whole period, this script:
-  1. downloads from Helioviewer (hvpy) the AIA 193 jp2 image closest in time to
-     the middle of the SOLIS scan,
-  2. reprojects the CH confidence map into the WCS of the AIA image, using the
-     observer position, date and plate scale found in both headers, and rotating
-     the solar surface differentially over the time offset between the two,
-  3. plots the AIA image with the CH contours, the regions with confidence
+  1. reprojects the CH confidence map into the WCS of its AIA image, using the
+     observer position, date, plate scale and orientation found in both headers,
+     and rotating the solar surface differentially over the time offset,
+  2. plots the AIA image with the CH contours, the regions with confidence
      >= 0.5 being distinguished from the less certain ones,
-  4. plots the same contours on the two original STRIDE inputs: the SOLIS He I
+  3. plots the same contours on the two original STRIDE inputs: the SOLIS He I
      1083 nm image (same pixel grid as the CH map, no reprojection) and the
      SOLIS 630.15 nm magnetogram of the same day, usually taken a few hours
      apart, onto which the CH map is reprojected like for AIA.
@@ -25,7 +24,6 @@ Usage: uv run python overlay_stride_on_aia.py [--stride-dir PATH]
 """
 
 import argparse
-from datetime import timedelta
 from pathlib import Path
 
 import astropy.units as u
@@ -39,8 +37,7 @@ import sunpy.map
 import sunpy.visualization.colormaps  # noqa: F401  registers the SDO colormaps
 from astropy.io import fits
 from astropy.time import Time
-from hvpy import getJP2Image, save_file
-from hvpy.datasource import DataSource
+from matplotlib.colors import LogNorm
 from matplotlib.lines import Line2D
 from sunpy.coordinates import get_earth, propagate_with_solar_surface
 
@@ -83,24 +80,6 @@ def load_magnetogram(mag_dir, stem, ch_map):
     return sunpy.map.Map(data, header)
 
 
-def get_aia_map(ch_map, jp2_path):
-    """Download (once) and read the AIA 193 jp2 image closest to the CH map date."""
-    date = ch_map.date.to_datetime()
-    for _ in range(10):
-        if not jp2_path.exists():
-            save_file(getJP2Image(date=date, sourceId=DataSource.AIA_193.value), str(jp2_path))
-        aia_map = sunpy.map.Map(jp2_path)
-        ny, nx = aia_map.data.shape
-        centre = aia_map.data[3 * ny // 8 : 5 * ny // 8, 3 * nx // 8 : 5 * nx // 8]
-        if (centre == 0).mean() < 0.1:
-            return aia_map
-        # Helioviewer has some partial frames: try the image one minute before.
-        print(f"{jp2_path.name}: partial AIA image at {aia_map.date.isot}, trying an earlier one")
-        jp2_path.unlink()
-        date = aia_map.date.to_datetime() - timedelta(minutes=1)
-    raise RuntimeError(f"no complete AIA 193 image found near {ch_map.date.isot}")
-
-
 def reproject_ch_map(ch_map, target_map):
     """Confidence map resampled on the pixel grid of target_map, as seen at its date."""
     # Both maps must place the surface at the same radius, or the reprojection
@@ -137,10 +116,11 @@ def plot_overlay(ch_map, aia_map, he_map, mag_map, png_path):
     fig = plt.figure(figsize=(30, 10.6))
 
     ax = fig.add_subplot(1, 3, 1, projection=aia_map)
-    aia_map.plot(axes=ax, cmap="sdoaia193", norm=plt.Normalize(0, 255))
+    rate_map = aia_map / aia_map.exposure_time
+    rate_map.plot(axes=ax, cmap="sdoaia193", norm=LogNorm(20, 5000, clip=True))  # DN/s
     add_contours(ax, reproject_ch_map(ch_map, aia_map))
     ax.set_title(
-        f"STRIDE-CH reprojected to AIA 193 {date(aia_map)}, {offset(aia_map, ch_map)}"
+        f"STRIDE-CH reprojected to AIA 193 level 2 {date(aia_map)}, {offset(aia_map, ch_map)}"
     )
 
     # Display ranges of the STRIDE report: +/- 100 mA (He I), +/- 50 G (magnetogram).
@@ -167,13 +147,11 @@ def main():
     parser.add_argument("--stride-dir", type=Path, default=DEFAULT_STRIDE_DIR)
     parser.add_argument("--split", default="train", choices=["train", "validation", "test"])
     parser.add_argument("-n", type=int, default=12, help="number of maps to plot, 0 for the whole set")
-    parser.add_argument("--figures-dir", type=Path, help="default: <stride-dir>/figures")
+    parser.add_argument("--figures-dir", type=Path, help="default: CH_Datasets/figures")
     args = parser.parse_args()
 
     dataset_dir = args.stride_dir / DATASET_DIR_NAME
-    jp2_dir = args.stride_dir / "AIA_193_jp2"
-    figures_dir = args.figures_dir or args.stride_dir / "figures"
-    jp2_dir.mkdir(exist_ok=True)
+    figures_dir = args.figures_dir or dataset_dir / "figures"
     figures_dir.mkdir(exist_ok=True)
 
     index = pd.read_csv(dataset_dir / "index.csv")
@@ -184,8 +162,8 @@ def main():
 
     for row in sample.itertuples():
         stem = Path(row.filename).stem.replace("_ensemble_map", "")
-        ch_map = load_ch_map(dataset_dir / row.path)
-        aia_map = get_aia_map(ch_map, jp2_dir / f"{stem}_AIA_193.jp2")
+        ch_map = load_ch_map(dataset_dir / row.target_path)
+        aia_map = sunpy.map.Map(dataset_dir / row.input_path)
         # The He I input shares the pixel grid (and so the WCS) of the CH map.
         he_data = first_plane(fits.getdata(args.stride_dir / "In" / "He" / f"{stem}.fts"))
         he_map = sunpy.map.Map(he_data, ch_map.meta)
