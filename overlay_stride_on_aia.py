@@ -13,8 +13,8 @@ For a sample of training maps spread over the whole period, this script:
   2. reprojects the CH confidence map into the WCS of the AIA image, using the
      observer position, date and plate scale found in both headers, and rotating
      the solar surface differentially over the time offset between the two,
-  3. plots the AIA image alone and with the CH contours, the regions with
-     confidence >= 0.5 being distinguished from the less certain ones,
+  3. plots the AIA image with the CH contours, the regions with confidence
+     >= 0.5 being distinguished from the less certain ones,
   4. plots the same contours on the two original STRIDE inputs: the SOLIS He I
      1083 nm image (same pixel grid as the CH map, no reprojection) and the
      SOLIS 630.15 nm magnetogram of the same day, usually taken a few hours
@@ -122,24 +122,22 @@ def plot_overlay(ch_map, aia_map, he_map, mag_map, png_path):
     def date(m):
         return m.date.strftime("%Y-%m-%d %H:%M:%S")
 
-    fig = plt.figure(figsize=(20, 21))
+    fig = plt.figure(figsize=(30, 10.6))
 
-    ax = fig.add_subplot(2, 2, 1, projection=aia_map)
-    aia_map.plot(axes=ax, cmap="sdoaia193", norm=plt.Normalize(0, 255))
-    ax.set_title(f"AIA 193  {date(aia_map)}")
-
-    ax = fig.add_subplot(2, 2, 2, projection=aia_map)
+    ax = fig.add_subplot(1, 3, 1, projection=aia_map)
     aia_map.plot(axes=ax, cmap="sdoaia193", norm=plt.Normalize(0, 255))
     add_contours(ax, reproject_ch_map(ch_map, aia_map))
-    ax.set_title(f"STRIDE-CH reprojected to AIA, {offset(aia_map, ch_map)}")
+    ax.set_title(
+        f"STRIDE-CH reprojected to AIA 193 {date(aia_map)}, {offset(aia_map, ch_map)}"
+    )
 
     # Display ranges of the STRIDE report: +/- 100 mA (He I), +/- 50 G (magnetogram).
-    ax = fig.add_subplot(2, 2, 3, projection=he_map)
+    ax = fig.add_subplot(1, 3, 2, projection=he_map)
     he_map.plot(axes=ax, cmap="gray", norm=plt.Normalize(-100, 100))
     add_contours(ax, ch_map.data)
     ax.set_title(f"STRIDE-CH on its SOLIS He I 1083 nm input, mid-scan {date(he_map)}")
 
-    ax = fig.add_subplot(2, 2, 4, projection=mag_map)
+    ax = fig.add_subplot(1, 3, 3, projection=mag_map)
     mag_map.plot(axes=ax, cmap="gray", norm=plt.Normalize(-50, 50))
     add_contours(ax, reproject_ch_map(ch_map, mag_map))
     ax.set_title(
