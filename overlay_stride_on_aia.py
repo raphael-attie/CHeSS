@@ -25,6 +25,7 @@ Usage: uv run python overlay_stride_on_aia.py [--stride-dir PATH]
 """
 
 import argparse
+from datetime import timedelta
 from pathlib import Path
 
 import astropy.units as u
@@ -84,10 +85,20 @@ def load_magnetogram(mag_dir, stem, ch_map):
 
 def get_aia_map(ch_map, jp2_path):
     """Download (once) and read the AIA 193 jp2 image closest to the CH map date."""
-    if not jp2_path.exists():
-        jp2 = getJP2Image(date=ch_map.date.to_datetime(), sourceId=DataSource.AIA_193.value)
-        save_file(jp2, str(jp2_path))
-    return sunpy.map.Map(jp2_path)
+    date = ch_map.date.to_datetime()
+    for _ in range(10):
+        if not jp2_path.exists():
+            save_file(getJP2Image(date=date, sourceId=DataSource.AIA_193.value), str(jp2_path))
+        aia_map = sunpy.map.Map(jp2_path)
+        ny, nx = aia_map.data.shape
+        centre = aia_map.data[3 * ny // 8 : 5 * ny // 8, 3 * nx // 8 : 5 * nx // 8]
+        if (centre == 0).mean() < 0.1:
+            return aia_map
+        # Helioviewer has some partial frames: try the image one minute before.
+        print(f"{jp2_path.name}: partial AIA image at {aia_map.date.isot}, trying an earlier one")
+        jp2_path.unlink()
+        date = aia_map.date.to_datetime() - timedelta(minutes=1)
+    raise RuntimeError(f"no complete AIA 193 image found near {ch_map.date.isot}")
 
 
 def reproject_ch_map(ch_map, target_map):
