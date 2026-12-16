@@ -19,9 +19,9 @@ samples the whole 2010-2015 period evenly.
 
 Layout. Each set has a ``target`` directory of relative symlinks to the selected
 ensemble maps (no data is duplicated) and an ``input`` directory for the
-matching SDO/AIA 193 images, filled afterwards by ``download_aia_fits.py``.
+matching SDO images (AIA 193, HMI magnetogram), filled afterwards by ``download_sdo_fits.py``.
 ``index.csv`` lists the selected maps; running this script rewrites it and
-clears the input links, so run ``download_aia_fits.py`` again after it.
+clears the input links, so run ``download_sdo_fits.py`` again after it.
 
 Usage: uv run python make_stride_datasets.py [--stride-dir PATH]
 """

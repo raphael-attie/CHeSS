@@ -3,7 +3,7 @@
 The ensemble maps (targets of ``CH_Datasets``) were derived from ground-based
 SOLIS/VSM He I 1083 nm scans and live on the SOLIS pixel grid (2048x2048,
 ~1 arcsec/pixel, seen from Earth). The AIA level 2 images (inputs, see
-``download_aia_fits.py``) are taken from geosynchronous orbit with a different
+``download_sdo_fits.py``) are taken from geosynchronous orbit with a different
 plate scale (5000x5000, 0.5 arcsec/pixel) and solar radius convention, and at
 a slightly different time, so the coronal hole (CH) maps cannot be overlaid
 pixel for pixel. ``CH_Datasets/README.md`` lists these differences.
@@ -163,7 +163,7 @@ def main():
     for row in sample.itertuples():
         stem = Path(row.filename).stem.replace("_ensemble_map", "")
         ch_map = load_ch_map(dataset_dir / row.target_path)
-        aia_map = sunpy.map.Map(dataset_dir / row.input_path)
+        aia_map = sunpy.map.Map(dataset_dir / row.aia_path)
         # The He I input shares the pixel grid (and so the WCS) of the CH map.
         he_data = first_plane(fits.getdata(args.stride_dir / "In" / "He" / f"{stem}.fts"))
         he_map = sunpy.map.Map(he_data, ch_map.meta)
