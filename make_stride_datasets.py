@@ -4,19 +4,18 @@ The ensemble maps in ``STRIDE-Data/Out/FITS`` are 2048x2048 float64 images: NaN
 off-disk, 0 on the quiet disk, and inside each detected coronal hole (CH) region
 one confidence value in (0, 1] shared by all pixels of that region.
 
-Selection. A map is kept when its high-confidence CHs (confidence >= 0.5) are
-both present and dominant:
-  * they cover at least MIN_DISK_FRACTION of the solar disk, and
-  * they make up at least MIN_HIGHCONF_FRACTION of all detected CH pixels.
-Requiring every CH pixel to be >= 0.5 would keep only about a third of the maps,
-most being rejected for one small uncertain region next to large confident CHs.
-The remaining low-confidence regions can be dropped by thresholding the map at
-CONFIDENCE_THRESHOLD when building the training targets.
+Selection. A map is kept when
+  * every detected CH region has a confidence >= CONFIDENCE_THRESHOLD, and
+  * the CHs cover at least MIN_DISK_FRACTION of the solar disk.
+The kept maps are then thinned in chronological order so that any two of them
+are more than MIN_SEPARATION apart: maps closer than that are nearly identical
+and count as consecutive. CONFIDENCE_THRESHOLD is the highest value (to two
+decimals) that leaves at least 100 maps after thinning.
 
-Split. Consecutive daily maps are nearly identical, so files are never split at
-random. Each Carrington rotation (~27 days) goes entirely to one set; in every
-cycle of 7 rotations, 5 go to training, 1 to validation and 1 to test, so each
-set samples the whole 2010-2015 period.
+Split. Files are split by time, not at random. Each Carrington rotation
+(~27 days) goes entirely to one set; in every cycle of 7 rotations, 5 go to
+training, 1 to validation and 1 to test, so each set samples the whole
+2010-2015 period.
 
 The sets are directories of relative symlinks to the original FITS files (no
 data is duplicated), indexed by ``index.csv``.
@@ -38,9 +37,9 @@ from sunpy.coordinates.sun import carrington_rotation_number
 DEFAULT_STRIDE_DIR = Path.home() / "data" / "CHESS" / "Jaime_Landeros" / "STRIDE-Data"
 DATASET_DIR_NAME = "CH_Datasets"
 
-CONFIDENCE_THRESHOLD = 0.5
-MIN_DISK_FRACTION = 0.005  # high-confidence CH area / solar disk area
-MIN_HIGHCONF_FRACTION = 0.8  # high-confidence CH area / all detected CH area
+CONFIDENCE_THRESHOLD = 0.93  # minimum confidence of every CH region of a map
+MIN_DISK_FRACTION = 0.005  # CH area / solar disk area
+MIN_SEPARATION = pd.Timedelta(days=2)  # selected maps are further apart than this
 
 # Carrington rotation number modulo ROTATION_CYCLE -> set; all others train.
 ROTATION_CYCLE = 7
@@ -53,14 +52,23 @@ def map_statistics(path):
     data = fits.getdata(path)
     on_disk = data[np.isfinite(data)]
     ch = on_disk[on_disk > 0]
-    n_highconf = int((ch >= CONFIDENCE_THRESHOLD).sum())
     return {
         "filename": path.name,
         "ch_disk_fraction": ch.size / on_disk.size,
-        "highconf_disk_fraction": n_highconf / on_disk.size,
-        "highconf_ch_fraction": n_highconf / ch.size if ch.size else 0.0,
+        "min_confidence": float(ch.min()) if ch.size else 0.0,
         "max_confidence": float(ch.max()) if ch.size else 0.0,
     }
+
+
+def thin(times):
+    """Boolean mask keeping, in chronological order, times > MIN_SEPARATION apart."""
+    keep = np.zeros(len(times), dtype=bool)
+    last = None
+    for i, time in enumerate(times):
+        if last is None or time - last > MIN_SEPARATION:
+            keep[i] = True
+            last = time
+    return keep
 
 
 def main():
@@ -84,10 +92,11 @@ def main():
         (stats["carrington_rotation"] % ROTATION_CYCLE).map(HELD_OUT_ROTATIONS).fillna("train")
     )
 
-    selected = stats[
-        (stats["highconf_disk_fraction"] >= MIN_DISK_FRACTION)
-        & (stats["highconf_ch_fraction"] >= MIN_HIGHCONF_FRACTION)
-    ].copy()
+    confident = stats[
+        (stats["min_confidence"] >= CONFIDENCE_THRESHOLD)
+        & (stats["ch_disk_fraction"] >= MIN_DISK_FRACTION)
+    ]
+    selected = confident[thin(confident["date_obs"])].copy()  # stats is sorted by time
 
     dataset_dir = stride_dir / DATASET_DIR_NAME
     for split in SPLITS:
@@ -102,12 +111,11 @@ def main():
         link_path.symlink_to(os.path.relpath(fits_dir / filename, link_path.parent))
 
     columns = ["filename", "split", "path", "date_obs", "carrington_rotation",
-               "ch_disk_fraction", "highconf_disk_fraction", "highconf_ch_fraction",
-               "max_confidence"]
+               "ch_disk_fraction", "min_confidence", "max_confidence"]
     selected[columns].to_csv(dataset_dir / "index.csv", index=False, float_format="%.6f")
 
     print(f"{len(paths)} maps, {(stats['max_confidence'] == 0).sum()} without any CH, "
-          f"{len(selected)} selected -> {dataset_dir}")
+          f"{len(confident)} confident, {len(selected)} selected -> {dataset_dir}")
     counts = selected["split"].value_counts()
     for split in SPLITS:
         print(f"  {split:<10} {counts.get(split, 0):4d}  ({counts.get(split, 0) / len(selected):.0%})")
