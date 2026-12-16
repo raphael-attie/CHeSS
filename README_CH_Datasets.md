@@ -28,6 +28,7 @@ CH_Datasets/
 ├── train/
 │   ├── input/                 <date>_AIA_193.fits        AIA 193 Å image
 │   │                          <date>_HMI_M.fits          HMI line-of-sight magnetogram
+│   ├── input_lev1/            <date>_AIA_193_lev1.fits   the same AIA exposure, JSOC level 1
 │   ├── target/                <date>_ensemble_map.fits   STRIDE-CH confidence map
 │   └── spoca/                 <date>_SPoCA_events.json   SPoCA coronal holes from the HEK
 │                              <date>_SPoCA_mask.fits     the same, filled on the AIA grid
@@ -131,6 +132,43 @@ So the only intensity step left for the pre-processing is the division by
 `EXPTIME`. The images do not need `aiapy` registration, and the degradation
 correction must not be applied a second time. To get the usual 0.6 arcsec grid,
 resample the map; this is not required for training.
+
+### The same AIA exposures at level 1, from JSOC
+
+`<split>/input_lev1/<date>_AIA_193_lev1.fits` is the JSOC level 1 image
+(`aia.lev1_euv_12s`) that each HelioCloud level 2 file was made from: same
+`T_OBS` to within 0.01 s, all 117 with `QUALITY` 0. It is kept so that either
+version can be chosen as the input. The files are in
+`STRIDE-Data/AIA_193_lev1_jsoc/` under their JSOC export names, 1.45 GB in all.
+
+| | JSOC level 1 (`input_lev1/`) | HelioCloud level 2 (`input/`) |
+|---|---|---|
+| Size, plate scale | 4096 x 4096, about 0.6 arcsec per pixel (`CDELT1`) | 5000 x 5000, 0.5 arcsec per pixel |
+| Orientation, centring | as on the detector: `CROTA2` about 0.06°, Sun centre a few pixels off (`CRPIX1/2`) | north up, Sun centred |
+| Pixels | 16-bit integers, DN, never interpolated | floats, DN, interpolated once (bicubic) |
+| Degradation correction | none | applied (`DEG_COR`) |
+| Exposure normalisation | none (divide by `EXPTIME`) | none (divide by `EXPTIME`) |
+| Observer keywords | `HGLN_OBS`, `HGLT_OBS`, `DSUN_OBS` | `HGLT_OBS` absent, `CRLT_OBS` present |
+
+To use level 1 files the usual way, apply `aiapy` (pointing update,
+`register`, degradation correction, exposure normalisation); the result is
+equivalent to the level 2 file divided by `EXPTIME`, on the 0.6 arcsec grid.
+The reprojection of the targets described below works on either version, since
+it only relies on the WCS of the image.
+
+How they were downloaded (`download_aia_lev1_jsoc.py`, following the drms
+tutorial): the records and all their keywords come from `Client.query` with
+comma-separated record sets (30 per request), the image addresses from
+`url_quick` / `as-is` exports, and the files are fetched 8 at a time. The whole
+set takes under 2 minutes (106 and 113 s on 2026-12-16). An `as-is` file has the
+right pixels but the header of the day it was made (out-of-date `T_REC` and
+`DATE`, some invalid cards), so each image is rewritten, unchanged, with the
+current keywords of the query. Compared with a true `url` / `fits` export of the
+same record (which takes minutes per record, and which JSOC refuses for lists of
+records), the pixels are identical and the keywords are the same, except that
+the query rounds some floats (`CDELT1` 0.600714 instead of 0.600714028,
+statistics and temperatures to 2 or 3 decimals) and that the export bookkeeping
+keywords (`DRMS_ID`, `RECNUM`, `LICENSE`, ...) are absent.
 
 ### HMI magnetograms
 
@@ -391,6 +429,9 @@ Areas are pixel counts in the image plane (not corrected for projection). The
 | `aia_t_obs` | Middle of the AIA exposure (UT), `T_OBS` of its header. |
 | `aia_minus_solis_s` | `aia_t_obs` minus `solis_mid_scan`, in seconds. |
 | `aia_exptime_s` | AIA exposure time in seconds (`EXPTIME`). The AIA image is in DN, not DN/s. |
+| `aia_lev1_path` | Path of the JSOC level 1 image of the same exposure (`<split>/input_lev1/<date>_AIA_193_lev1.fits`). |
+| `aia_lev1_t_rec` | `T_REC` of that record in `aia.lev1_euv_12s` (start of its 12 s slot). |
+| `aia_lev1_quality` | `QUALITY` of that record. |
 | `hmi_path` | Path of the HMI magnetogram, relative to this directory (`<split>/input/<date>_HMI_M.fits`). |
 | `hmi_s3_uri` | HelioCloud address the HMI file was downloaded from. |
 | `hmi_t_obs` | Time of the HMI magnetogram (UT), converted from the TAI `T_OBS` of its header. |
