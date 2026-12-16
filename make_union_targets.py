@@ -14,12 +14,13 @@ while STRIDE includes some areas SPoCA misses. For every map listed in
 
 so that ``data > 0`` is the union, and the two sources remain separable.
 
-The reference time of a union map is the time of its SPoCA run (the AIA image
-SPoCA segmented, ``event_endtime`` in the HEK). The SPoCA polygons are filled as
-they are, without rotation, and the STRIDE map, taken up to about two hours
-earlier or later, is rotated differentially to that time. The pixel grid is that
-of the HelioCloud level 2 SDO images (5000x5000, 0.5 arcsec pixels, north up,
-Sun centred), for an observer at Earth, like the HEK coordinates.
+The reference is the STRIDE map: a union map is on the pixel grid and at the
+time of the AIA 193 input of the dataset (``<split>/input/<date>_AIA_193.fits``,
+taken within 3 minutes of the SOLIS scan), so it overlays the AIA and HMI inputs
+pixel for pixel. The STRIDE map is reprojected to that grid, as in
+``overlay_stride_on_aia.py``. The SPoCA part is the mask of
+``download_spoca_hek.py``, whose polygons, drawn up to about two hours earlier
+or later, were rotated differentially to the time of the AIA input.
 
 ``index.csv`` gets the path of each union map, the fraction of the disk it
 covers and the intersection over union (IoU) of its two sources.
@@ -28,8 +29,6 @@ Usage: uv run python make_union_targets.py [--stride-dir PATH]
 """
 
 import argparse
-import json
-import re
 from concurrent.futures import ProcessPoolExecutor
 from functools import partial
 from pathlib import Path
@@ -38,68 +37,47 @@ import astropy.units as u
 import numpy as np
 import pandas as pd
 import sunpy.map
-from astropy.coordinates import SkyCoord
 from astropy.io import fits
-from astropy.time import Time
-from sunpy.coordinates import Helioprojective
-from sunpy.map.header_helper import make_fitswcs_header
 
-from download_spoca_hek import rasterize
 from make_stride_datasets import CONFIDENCE_THRESHOLD, DATASET_DIR_NAME, DEFAULT_STRIDE_DIR
 from overlay_stride_on_aia import load_ch_map, reproject_ch_map
 
-SHAPE = (5000, 5000)
-SCALE = 0.5 * u.arcsec / u.pixel
-RSUN = 696e6 * u.m  # RSUN_REF of the AIA images
 STRIDE, SPOCA = 1, 2
 
 
-def empty_map(time):
-    """Map of zeros on the HelioCloud level 2 grid, seen from Earth at time."""
-    centre = SkyCoord(
-        0 * u.arcsec, 0 * u.arcsec, frame=Helioprojective(obstime=time, observer="earth", rsun=RSUN)
-    )
-    data = np.zeros(SHAPE, dtype=np.uint8)
-    header = make_fitswcs_header(data, centre, scale=u.Quantity([SCALE, SCALE]))
-    return sunpy.map.Map(data, header)
-
-
-def spoca_polygons(events_path):
-    """(Tx, Ty) vertices of the hpc_boundcc polygon of every HEK event of a run."""
-    polygons = []
-    for event in json.loads(events_path.read_text()):
-        vertices = re.search(r"\(\((.*)\)\)", event["hpc_boundcc"]).group(1)
-        tx, ty = np.array([vertex.split() for vertex in vertices.split(",")], dtype=float).T
-        polygons.append((tx * u.arcsec, ty * u.arcsec))
-    return polygons
-
-
 def process(dataset_dir, row):
-    spoca_time = Time(row.spoca_time)
     ch_map = load_ch_map(dataset_dir / row.target_path)
-    union_map = empty_map(spoca_time)
+    aia_map = sunpy.map.Map(dataset_dir / row.aia_path)
+    spoca_hdu = fits.open(dataset_dir / row.spoca_mask_path)[1]
 
-    stride = reproject_ch_map(ch_map, union_map) >= CONFIDENCE_THRESHOLD  # NaN off disk
-    spoca = rasterize(spoca_polygons(dataset_dir / row.spoca_events_path), spoca_time, union_map) > 0
+    stride = reproject_ch_map(ch_map, aia_map) >= CONFIDENCE_THRESHOLD  # NaN off disk
+    spoca = spoca_hdu.data > 0
     data = (STRIDE * stride + SPOCA * spoca).astype(np.uint8)
 
-    header = fits.Header(union_map.fits_header)
+    header = aia_map.wcs.to_header()  # includes the date and the observer
+    header["RSUN_REF"] = aia_map.meta["rsun_ref"]
     header["CONTENT"] = "Union of STRIDE-CH and SPoCA coronal holes"
     header["COMMENT"] = "0: none, 1: STRIDE only, 2: SPoCA only, 3: both. Union: data > 0"
-    header["SPOCA_T"] = (spoca_time.isot, "time of the SPoCA run, reference time")
-    header["STRIDE_T"] = (ch_map.date.isot, "middle of the SOLIS scan of the STRIDE map")
-    header["DT_STRID"] = (round((ch_map.date - spoca_time).to_value(u.s)), "[s] STRIDE_T - SPOCA_T")
-    header["CONF_THR"] = (CONFIDENCE_THRESHOLD, "STRIDE confidence threshold")
+    header["COMMENT"] = "Same pixel grid and time as the AIA 193 input (AIAFN)"
+    header["AIAFN"] = Path(row.aia_s3_uri).name
     header["STRIDEFN"] = row.filename
+    header["STRIDE_T"] = (ch_map.date.isot, "middle of the SOLIS scan of the STRIDE map")
+    header["DT_STRID"] = (round((ch_map.date - aia_map.date).to_value(u.s)), "[s] STRIDE_T - DATE-OBS")
+    header["CONF_THR"] = (CONFIDENCE_THRESHOLD, "STRIDE confidence threshold")
     header["SPOCAFN"] = Path(row.spoca_events_path).name
+    header["SPOCA_T"] = (spoca_hdu.header["SPOCA_T"], "time of the SPoCA run")
+    header["DT_SPOCA"] = (int(row.spoca_minus_aia_s), "[s] SPOCA_T - DATE-OBS")
     header["NSPOCA"] = (int(row.spoca_n_regions), "number of SPoCA coronal holes")
-    header["HISTORY"] = "STRIDE map rotated differentially to SPOCA_T (nearest neighbour)"
-    header["HISTORY"] = "SPoCA hpc_boundcc polygons of the HEK filled without rotation"
+    header["HISTORY"] = "STRIDE map reprojected to the AIA grid and time (nearest neighbour)"
+    header["HISTORY"] = "SPoCA polygons of the HEK rotated differentially to the AIA time"
     path = dataset_dir / row.split / "target_union" / row.filename.replace("ensemble", "union")
     path.parent.mkdir(exist_ok=True)
     fits.HDUList([fits.PrimaryHDU(), fits.CompImageHDU(data, header)]).writeto(path, overwrite=True)
 
-    disk = sunpy.map.coordinate_is_on_solar_disk(sunpy.map.all_coordinates_from_map(union_map))
+    y, x = np.indices(data.shape)
+    centre = aia_map.reference_pixel
+    radius = (aia_map.rsun_obs / aia_map.scale.axis1).to_value(u.pix)
+    disk = np.hypot(x - centre.x.value, y - centre.y.value) <= radius
     return dict(
         union_path=str(path.relative_to(dataset_dir)),
         union_disk_fraction=(data > 0).sum() / disk.sum(),
