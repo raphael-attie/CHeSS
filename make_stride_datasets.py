@@ -9,8 +9,8 @@ Selection. A map is kept when
   * the CHs cover at least MIN_DISK_FRACTION of the solar disk.
 The kept maps are then thinned in chronological order so that any two of them
 are more than MIN_SEPARATION apart: maps closer than that are nearly identical
-and count as consecutive. CONFIDENCE_THRESHOLD is the highest value (to two
-decimals) that leaves at least 100 maps after thinning.
+and count as consecutive. At least 100 maps remain after thinning for a
+CONFIDENCE_THRESHOLD up to 0.93; 0.9 is used to keep some more.
 
 Split. The thinned maps count as independent, so they are dealt out in
 chronological order following SPLIT_PATTERN: of every 7 consecutive selected
@@ -35,7 +35,7 @@ from astropy.io import fits
 DEFAULT_STRIDE_DIR = Path.home() / "data" / "CHESS" / "Jaime_Landeros" / "STRIDE-Data"
 DATASET_DIR_NAME = "CH_Datasets"
 
-CONFIDENCE_THRESHOLD = 0.93  # minimum confidence of every CH region of a map
+CONFIDENCE_THRESHOLD = 0.9  # minimum confidence of every CH region of a map
 MIN_DISK_FRACTION = 0.005  # CH area / solar disk area
 MIN_SEPARATION = pd.Timedelta(days=2)  # selected maps are further apart than this
 
