@@ -7,7 +7,7 @@ AIA observes from geosynchronous orbit with a different plate scale (4096x4096,
 slightly different time, so the coronal hole (CH) maps cannot be overlaid pixel
 for pixel.
 
-For a sample of training maps spread over the whole period, this script:
+For a sample of maps of one set, spread over the whole period, this script:
   1. downloads from Helioviewer (hvpy) the AIA 193 jp2 image closest in time to
      the middle of the SOLIS scan,
   2. reprojects the CH confidence map into the WCS of the AIA image, using the
@@ -20,7 +20,8 @@ For a sample of training maps spread over the whole period, this script:
      SOLIS 630.15 nm magnetogram of the same day, usually taken a few hours
      apart, onto which the CH map is reprojected like for AIA.
 
-Usage: uv run python overlay_stride_on_aia.py [--stride-dir PATH] [-n 12]
+Usage: uv run python overlay_stride_on_aia.py [--stride-dir PATH]
+           [--split train|validation|test] [-n 12] [--figures-dir PATH]
 """
 
 import argparse
@@ -153,19 +154,22 @@ def plot_overlay(ch_map, aia_map, he_map, mag_map, png_path):
 def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--stride-dir", type=Path, default=DEFAULT_STRIDE_DIR)
-    parser.add_argument("-n", type=int, default=12, help="number of training maps to plot")
+    parser.add_argument("--split", default="train", choices=["train", "validation", "test"])
+    parser.add_argument("-n", type=int, default=12, help="number of maps to plot, 0 for the whole set")
+    parser.add_argument("--figures-dir", type=Path, help="default: <stride-dir>/figures")
     args = parser.parse_args()
 
     dataset_dir = args.stride_dir / DATASET_DIR_NAME
     jp2_dir = args.stride_dir / "AIA_193_jp2"
-    figures_dir = args.stride_dir / "figures"
+    figures_dir = args.figures_dir or args.stride_dir / "figures"
     jp2_dir.mkdir(exist_ok=True)
     figures_dir.mkdir(exist_ok=True)
 
     index = pd.read_csv(dataset_dir / "index.csv")
-    train = index[index["split"] == "train"].sort_values("date_obs").reset_index(drop=True)
+    maps = index[index["split"] == args.split].sort_values("date_obs").reset_index(drop=True)
+    n = min(args.n, len(maps)) or len(maps)
     # Evenly spaced in the chronological list, so every year is sampled.
-    sample = train.iloc[np.linspace(0, len(train) - 1, args.n).round().astype(int)]
+    sample = maps.iloc[np.linspace(0, len(maps) - 1, n).round().astype(int)]
 
     for row in sample.itertuples():
         stem = Path(row.filename).stem.replace("_ensemble_map", "")
