@@ -12,8 +12,9 @@ For a sample of maps of one set, spread over the whole period, this script:
   1. reprojects the CH confidence map into the WCS of its AIA image, using the
      observer position, date, plate scale and orientation found in both headers,
      and rotating the solar surface differentially over the time offset,
-  2. plots the AIA image with the CH contours, the regions with confidence
-     >= 0.5 being distinguished from the less certain ones,
+  2. plots the AIA image with the CH contours, the regions at or above the
+     confidence threshold of the datasets (CONFIDENCE_THRESHOLD of
+     make_stride_datasets.py) being distinguished from the less certain ones,
   3. plots the same contours on the two original STRIDE inputs: the SOLIS He I
      1083 nm image (same pixel grid as the CH map, no reprojection) and the
      SOLIS 630.15 nm magnetogram of the same day, usually taken a few hours
@@ -41,9 +42,8 @@ from matplotlib.colors import LogNorm
 from matplotlib.lines import Line2D
 from sunpy.coordinates import get_earth, propagate_with_solar_surface
 
-from make_stride_datasets import DATASET_DIR_NAME, DEFAULT_STRIDE_DIR
+from make_stride_datasets import CONFIDENCE_THRESHOLD, DATASET_DIR_NAME, DEFAULT_STRIDE_DIR
 
-CONFIDENCE_THRESHOLD = 0.5
 HIGH_COLOR, LOW_COLOR = "cyan", "magenta"
 
 
