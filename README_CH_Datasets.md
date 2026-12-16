@@ -279,31 +279,29 @@ is usually wider, while STRIDE includes some areas SPoCA misses. The image
 The union is `data > 0`; `data & 1` is the thresholded STRIDE map and
 `data & 2` the SPoCA mask.
 
-- **Reference time.** `DATE-OBS` is the time of the SPoCA run (`SPOCA_T`, the
-  AIA image SPoCA segmented), not the time of the SOLIS scan. The SPoCA polygons
-  are filled as the HEK gives them, without rotation. The STRIDE map, taken
-  `DT_STRID` seconds from it (an hour in the median, up to 2 h 15 min), is
-  rotated differentially to that time, with nearest-neighbour resampling.
-- **Grid.** The one of the HelioCloud level 2 files: 0.5 arcsec pixels, north
-  up, Sun centre at `CRPIX1 = CRPIX2 = 2500.5`, `RSUN_REF` 696 Mm. The observer
-  is Earth, as for the HEK coordinates, which differs from SDO by less than
-  0.3 arcsec at the limb.
-- **The inputs of `input/` are not at this time.** They were chosen closest to
-  the SOLIS scan, so they are up to two hours away from the union map. To train
-  on the union targets, either download the HelioCloud AIA (and HMI) images
-  closest to `spoca_time`, which then overlay the union map pixel for pixel
-  (HMI: crop `[452:4548, 452:4548]`), or reproject the union map to the
-  existing inputs as described below for the STRIDE targets.
+- **Reference time and grid.** A union map is on the pixel grid and at the time
+  of the AIA 193 input of its set (`<split>/input/<date>_AIA_193.fits`, named in
+  `AIAFN`), which was taken within 3 minutes of the SOLIS scan of the STRIDE
+  map. It therefore overlays the AIA input pixel for pixel, and the HMI input
+  after the crop `[452:4548, 452:4548]`. No reprojection is needed in the data
+  loader for these targets.
+- **STRIDE part.** The STRIDE map is reprojected from the SOLIS grid to the AIA
+  grid as described below (nearest neighbour, differential rotation over the
+  `DT_STRID` seconds between the two).
+- **SPoCA part.** It is `<date>_SPoCA_mask.fits`: the polygons, drawn by SPoCA
+  `DT_SPOCA` seconds from the AIA input (an hour in the median, up to
+  2 h 16 min), rotated differentially to its time.
 - **Limits inherited from the sources.** The SPoCA outlines are coarse polygons
   (see above), and the STRIDE regions below the 0.9 confidence are left out.
 - **How much the two sources agree.** Over the 117 maps the union covers 4.1 %
   of the disk in the median, against 2.0 % for the STRIDE maps alone
-  (all confidences). The intersection over union of the two sources is 0.18 in
+  (all confidences). The intersection over union of the two sources is 0.17 in
   the median and at most 0.63, and they do not overlap at all on 14 dates, so
   the union is a markedly different target from either source
   (`stride_spoca_iou` and `union_disk_fraction` in `index.csv`).
-- **Header.** `STRIDE_T`, `STRIDEFN`, `SPOCAFN`, `NSPOCA` and `CONF_THR` record
-  where each map comes from.
+- **Header.** The WCS, date and observer are those of the AIA input.
+  `STRIDE_T`, `STRIDEFN`, `SPOCA_T`, `SPOCAFN`, `NSPOCA` and `CONF_THR` record
+  where each part comes from.
 
 ## Selection
 
@@ -476,7 +474,7 @@ Areas are pixel counts in the image plane (not corrected for projection). The
 | `aia_exptime_s` | AIA exposure time in seconds (`EXPTIME`). The AIA image is in DN, not DN/s. |
 | `union_path` | Path of the union target, relative to this directory (`<split>/target_union/<date>_union_map.fits`). |
 | `union_disk_fraction` | Fraction of the solar disk covered by the union (STRIDE ≥ 0.9 or SPoCA). |
-| `stride_spoca_iou` | Intersection over union of the thresholded STRIDE map and the SPoCA mask, at the SPoCA time. |
+| `stride_spoca_iou` | Intersection over union of the thresholded STRIDE map and the SPoCA mask, both on the AIA grid. |
 | `aia_lev1_path` | Path of the JSOC level 1 image of the same exposure (`<split>/input_lev1/<date>_AIA_193_lev1.fits`). |
 | `aia_lev1_t_rec` | `T_REC` of that record in `aia.lev1_euv_12s` (start of its 12 s slot). |
 | `aia_lev1_quality` | `QUALITY` of that record. |
