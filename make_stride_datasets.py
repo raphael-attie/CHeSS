@@ -12,10 +12,10 @@ are more than MIN_SEPARATION apart: maps closer than that are nearly identical
 and count as consecutive. CONFIDENCE_THRESHOLD is the highest value (to two
 decimals) that leaves at least 100 maps after thinning.
 
-Split. Files are split by time, not at random. Each Carrington rotation
-(~27 days) goes entirely to one set; in every cycle of 7 rotations, 5 go to
-training, 1 to validation and 1 to test, so each set samples the whole
-2010-2015 period.
+Split. The thinned maps count as independent, so they are dealt out in
+chronological order following SPLIT_PATTERN: of every 7 consecutive selected
+maps, 5 go to training, 1 to validation and 1 to test. Each set therefore
+samples the whole 2010-2015 period evenly.
 
 The sets are directories of relative symlinks to the original FITS files (no
 data is duplicated), indexed by ``index.csv``.
@@ -31,8 +31,6 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 from astropy.io import fits
-from astropy.time import Time
-from sunpy.coordinates.sun import carrington_rotation_number
 
 DEFAULT_STRIDE_DIR = Path.home() / "data" / "CHESS" / "Jaime_Landeros" / "STRIDE-Data"
 DATASET_DIR_NAME = "CH_Datasets"
@@ -41,9 +39,8 @@ CONFIDENCE_THRESHOLD = 0.93  # minimum confidence of every CH region of a map
 MIN_DISK_FRACTION = 0.005  # CH area / solar disk area
 MIN_SEPARATION = pd.Timedelta(days=2)  # selected maps are further apart than this
 
-# Carrington rotation number modulo ROTATION_CYCLE -> set; all others train.
-ROTATION_CYCLE = 7
-HELD_OUT_ROTATIONS = {3: "validation", 4: "test"}
+# Sets of successive selected maps, repeated over the whole period.
+SPLIT_PATTERN = ("train", "train", "validation", "train", "train", "train", "test")
 SPLITS = ("train", "validation", "test")
 
 
@@ -86,17 +83,13 @@ def main():
 
     # File names start with the He I observation time: YYYY_MM_DD__HH_MM.
     stats["date_obs"] = pd.to_datetime(stats["filename"].str[:17], format="%Y_%m_%d__%H_%M")
-    rotation = carrington_rotation_number(Time(stats["date_obs"].to_numpy()))
-    stats["carrington_rotation"] = np.floor(rotation).astype(int)
-    stats["split"] = (
-        (stats["carrington_rotation"] % ROTATION_CYCLE).map(HELD_OUT_ROTATIONS).fillna("train")
-    )
 
     confident = stats[
         (stats["min_confidence"] >= CONFIDENCE_THRESHOLD)
         & (stats["ch_disk_fraction"] >= MIN_DISK_FRACTION)
     ]
     selected = confident[thin(confident["date_obs"])].copy()  # stats is sorted by time
+    selected["split"] = np.resize(SPLIT_PATTERN, len(selected))
 
     dataset_dir = stride_dir / DATASET_DIR_NAME
     for split in SPLITS:
@@ -110,7 +103,7 @@ def main():
         link_path = dataset_dir / link
         link_path.symlink_to(os.path.relpath(fits_dir / filename, link_path.parent))
 
-    columns = ["filename", "split", "path", "date_obs", "carrington_rotation",
+    columns = ["filename", "split", "path", "date_obs",
                "ch_disk_fraction", "min_confidence", "max_confidence"]
     selected[columns].to_csv(dataset_dir / "index.csv", index=False, float_format="%.6f")
 
