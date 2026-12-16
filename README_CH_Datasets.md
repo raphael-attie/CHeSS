@@ -28,10 +28,12 @@ CH_Datasets/
 ├── train/
 │   ├── input/                 <date>_AIA_193.fits        AIA 193 Å image
 │   │                          <date>_HMI_M.fits          HMI line-of-sight magnetogram
-│   └── target/                <date>_ensemble_map.fits   STRIDE-CH confidence map
+│   ├── target/                <date>_ensemble_map.fits   STRIDE-CH confidence map
+│   └── spoca/                 <date>_SPoCA_events.json   SPoCA coronal holes from the HEK
+│                              <date>_SPoCA_mask.fits     the same, filled on the AIA grid
 ├── validation/                same layout
 ├── test/                      same layout
-├── figures/                   targets overlaid on their AIA inputs (test set)
+├── figures/                   targets and SPoCA coronal holes overlaid on the AIA inputs
 └── docs/                      HelioCloud documents describing the SDO files
 ```
 
@@ -176,6 +178,49 @@ Things to know when using them:
   `[452:4548, 452:4548]` gives the same grid without this rotation.
 - **Projection.** The field is the line-of-sight component, so it weakens
   towards the limb for a radial field. No correction is applied.
+
+## SPoCA coronal holes (for comparison)
+
+`<split>/spoca/` holds, for every set, the coronal holes that the SPoCA module
+(Verbeeck et al. 2014, A&A 561, A29) found on an AIA 193 Å image close in time.
+They come from the Heliophysics Event Knowledgebase (HEK), queried with sunpy
+(`Fido.search(a.Time(...), a.hek.EventType("CH"), a.hek.FRM.Name == "SPoCA")`) by
+`download_spoca_hek.py` of the CHeSS repository. They are neither inputs nor
+targets: they are an independent, EUV-based segmentation to compare the STRIDE
+maps with.
+
+- **`<date>_SPoCA_events.json`**: the raw HEK records of the SPoCA run closest
+  to the AIA input, one per coronal hole, with all the HEK fields (boundary
+  `hpc_boundcc`, area, SPoCA parameters in `frm_paramset`, ...).
+- **`<date>_SPoCA_mask.fits`**: a 5000 x 5000 `uint8` image (compressed, in
+  extension 1) on the pixel grid of `<date>_AIA_193.fits`, 1 inside the SPoCA
+  polygons and 0 elsewhere, with the WCS of the AIA image. The polygons were
+  rotated differentially from the time of the SPoCA run (`SPOCA_T`) to the time
+  of the AIA image before being filled, so the mask overlays the AIA and HMI
+  inputs pixel for pixel (HMI: crop `[452:4548, 452:4548]`).
+
+Things to know before using them:
+
+- **The polygons are coarse.** The HEK stores only a simplified outline of each
+  coronal hole: 6 to about 25 vertices, and fewer than 8 for 202 of the 549
+  regions. Polar holes are often reduced to a thin sliver along the limb. The
+  masks are therefore a rough indication of where SPoCA saw a coronal hole,
+  not the pixel-level SPoCA segmentation, which the HEK does not hold. Holes
+  inside a region are not described either.
+- **A polygon belongs to the end time of its event.** SPoCA runs every 4 hours
+  and each event spans the 4 hours between two runs (`event_starttime`,
+  `event_endtime`). The polygon was drawn on the image of `event_endtime`: it
+  lines up with the AIA image of that time (checked on 2015-03-29, where the
+  outlines of successive runs are 11 pixels of 2 arcsec apart and only the run
+  ending at the image time has no shift), and `frm_daterun` follows it by about
+  20 minutes. sunpy's HEK client dates the polygon at `event_starttime`, which
+  misplaces it by 4 hours of solar rotation (about 35 arcsec at disk centre).
+  `download_spoca_hek.py` re-dates the polygons to `event_endtime`.
+- **Observer.** The coordinates are helioprojective arcsec as seen from Earth,
+  which differs from SDO by less than an arcsec.
+- **Coverage.** A SPoCA run exists within 6 hours of all 117 AIA inputs. The
+  offset is 60 minutes in the median and at most 2 hours, except for 2011-06-28
+  (2 h 16 min) and 2011-10-03 (2 h 02 min) where a run is missing.
 
 ## Selection
 
@@ -350,3 +395,8 @@ Areas are pixel counts in the image plane (not corrected for projection). The
 | `hmi_s3_uri` | HelioCloud address the HMI file was downloaded from. |
 | `hmi_t_obs` | Time of the HMI magnetogram (UT), converted from the TAI `T_OBS` of its header. |
 | `hmi_minus_solis_s` | `hmi_t_obs` minus `solis_mid_scan`, in seconds. |
+| `spoca_events_path` | Path of the raw HEK records of the SPoCA run, relative to this directory (`<split>/spoca/<date>_SPoCA_events.json`). |
+| `spoca_mask_path` | Path of the SPoCA mask on the AIA grid (`<split>/spoca/<date>_SPoCA_mask.fits`). |
+| `spoca_time` | Time of the AIA image SPoCA segmented (UT), `event_endtime` of the HEK events. |
+| `spoca_minus_aia_s` | `spoca_time` minus the time of the AIA input, in seconds. |
+| `spoca_n_regions` | Number of SPoCA coronal holes in that run. |
