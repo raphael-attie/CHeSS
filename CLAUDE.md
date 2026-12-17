@@ -20,6 +20,8 @@ Before any task that trains, fine-tunes or evaluates a model on the CH_Datasets,
 - HMI inputs are 4096 x 4096 and line up with the AIA grid and these targets after the central crop `[452:4548, 452:4548]` of the 5000 x 5000 arrays.
 - The original STRIDE maps (`target/`) are on the SOLIS grid at another time and do need the reprojection described in the README.
 
+`UNet/data.py` applies these rules. Train with `python -m UNet.train` and evaluate with `python -m UNet.predict`, from the repo root (options in `README.md`).
+
 ## On the spark server
 
 This section applies only when the repo is on the spark server (Linux aarch64, NVIDIA GB10, home `/home/rattie`). It replaces the two sections above there.
@@ -27,6 +29,6 @@ This section applies only when the repo is on the spark server (Linux aarch64, N
 - Use only the conda environment `.venv-gpu/` at the repo root (git-ignored, Python 3.13): `.venv-gpu/bin/python script.py`. For notebooks, pick the `.venv-gpu` kernel. It has TensorFlow 2.21 built for CUDA 13.0, which uses the GPU.
 - Do not run `uv sync` or `uv run` there, and do not create `.venv/`. PyPI has no GPU TensorFlow for Linux aarch64, so a uv environment would be CPU-only.
 - To install a missing package: `.venv-gpu/bin/python -m pip install <package>`, then record it with `uv add --no-sync <package>` so `pyproject.toml` and `uv.lock` stay up to date without building `.venv/`. Never let pip replace `tensorflow` or `numpy`. The env was made with `~/.local/bin/micromamba`; the README has the commands to recreate it.
-- Memory is shared between CPU and GPU. Check `nvidia-smi` and `free -g` before training, and call `tf.config.experimental.set_memory_growth` on the GPU.
+- Memory is shared between CPU and GPU. Check `nvidia-smi` and `free -g` before training. TensorFlow counts as GPU memory only the `free` column, not `available`, so with `set_memory_growth` alone a run fails with out-of-memory when cached files fill the memory. Pass `--gpu-memory <GB>` to `UNet.train` and `UNet.predict` (`UNet/gpu.py`): an explicit limit is reserved at once and the system drops cached files for it.
 - `glymurrc` on the spark points to the system OpenJPEG and is marked `skip-worktree`. Leave it as it is.
 - The data are in `~/data/CHESS`, the same path relative to `~` as on the Mac.

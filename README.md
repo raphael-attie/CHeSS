@@ -16,11 +16,38 @@ The graph below illustrates one of our UNet architectures:
 
 ![UNet Graph](images/U-Net_graph_same.png)
 
-### Project updates
+### Training a model
 
-This project is being updated to use PyTorch, and until the Main branch is updated, it uses a deprecated version of Tensorflow the python wrapper of the Helioviewer API, hvpy at https://hvpy.readthedocs.io/en/latest/
-Additionally, download helper function will be added to download SPOCA masks using SunPy (https://sunpy.org/) for testing purposes. 
-Currently, the SPOCA masks are downloaded via Sunpy according the example at https://docs.sunpy.org/en/stable/generated/gallery/plotting/overplot_hek_polygon.html
+The code in `UNet/` runs on TensorFlow with Keras 3 (checked with TensorFlow 2.21 and 2.22). It trains a U-Net, with or without residual blocks, on the STRIDE `CH_Datasets` described in [README_CH_Datasets.md](README_CH_Datasets.md). Run it from the repository root, with the Python of the environment described below:
+
+```bash
+python -m UNet.train --target union --confidence 0.9
+python -m UNet.predict runs/union_c0.9_512/best.keras --target union --confidence 0.9 --split test
+```
+
+| Option of `UNet.train` | Default | Meaning |
+|---|---|---|
+| `--target` | `union` | Kind of target: `union` (STRIDE or SPoCA), `spoca_pruned` (SPoCA features confirmed by STRIDE), `stride` or `spoca` (each one alone). |
+| `--confidence` | `0.9` | Selection of the maps, `CH_Datasets/confidence_<c>`: `0.9` or `0.8`. |
+| `--size` | `512` | Side of the training images in pixels, a divisor of 4096. |
+| `--batch-size`, `--epochs`, `--learning-rate` | `8`, `50`, `0.001` | |
+| `--filters` | `64 128 256 512 1024` | Filters of each level of the U-Net, the last one being the bridge. |
+| `--res-block`, `--no-res-block` | residual blocks | |
+| `--run-dir` | `runs/<target>_c<confidence>_<size>` | Where the results go. |
+| `--gpu-memory` | none | GPU memory to reserve, in GB. Needed on the spark server, see below. |
+
+The inputs are the AIA 193 images, divided by their exposure time, cropped to their central 4096 x 4096 pixels (the grid of the HMI magnetograms, which holds the whole disk), averaged over blocks of pixels down to the training size, and scaled linearly from 0 to 2000 DN/s to the range 0 to 1. The targets are reduced in the same way. The training images are flipped at random. The loss is the sum of the binary cross-entropy and of the Dice loss, and the metric is the intersection over union (IoU) of the coronal hole class.
+
+`UNet.train` writes the model with the best validation IoU (`best.keras`), the metrics of every epoch (`history.csv`, `history.png`) and its options (`config.json`). `UNet.predict` evaluates a saved model on one split: it writes one figure per image, with the outlines of the target and of the prediction, and `metrics.csv` with the IoU and Dice score of each image.
+
+On the GPU of the spark server, with the default options, the first epoch takes about 5 minutes (TensorFlow compiles the model and tunes its convolutions), each of the next ones about 10 s, and the run uses 18 GB of GPU memory.
+
+`UNet/data.py` separates what is specific to a set of targets (the list of its samples and how to read one, `stride_dataset`) from what is common to all (`make_dataset`), so that other targets can be added with one function of the first kind.
+
+### Other tools
+
+Images from Helioviewer are downloaded with hvpy (https://hvpy.readthedocs.io/en/latest/), the Python wrapper of the Helioviewer API.
+The SPoCA masks are downloaded with SunPy (https://sunpy.org/), following the example at https://docs.sunpy.org/en/stable/generated/gallery/plotting/overplot_hek_polygon.html
 
 
 ### Python environment
@@ -38,7 +65,7 @@ micromamba create -p .venv-gpu -c main --override-channels python=3.13 "tensorfl
 .venv-gpu/bin/python -m pip install "sunpy[all]" scikit-image scikit-learn astropy matplotlib pandas opencv-python fitsio hvpy requests beautifulsoup4 ipykernel "drms>=0.9.1"
 ```
 
-The memory of the spark is shared between CPU and GPU, so stop other large jobs (an LLM server, for example) before training.
+The memory of the spark is shared between CPU and GPU, so stop other large jobs (an LLM server, for example) before training. TensorFlow takes as GPU memory only what `free -g` shows as `free`, not what it shows as `available`: the memory holding files cached by the system is left out, and it can be most of the memory. A training run then fails with an out-of-memory error. Give `UNet.train` and `UNet.predict` the option `--gpu-memory`, for example `--gpu-memory 32`: that amount is reserved at the start, and the system drops cached files to provide it.
 
 ## Authors: 
 - Dr. Raphael Attie @ NASA/GSFC & George Mason University
