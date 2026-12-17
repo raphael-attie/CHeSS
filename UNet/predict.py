@@ -2,8 +2,8 @@
 
 For every sample of the split, a figure shows the AIA 193 image with the
 outlines of the target and of the prediction, next to the predicted
-probability of coronal hole. metrics.csv gives the IoU and Dice score of each
-prediction, thresholded at 0.5.
+probability of coronal hole. metrics.csv gives the IoU and the Dice coefficient
+of each prediction, thresholded at 0.5 (UNet/losses.py).
 
 Give the selection (--confidence) the model was trained on: the splits of two
 selections differ, so a test map of one can be a training map of the other.
@@ -23,7 +23,7 @@ import pandas as pd
 import sunpy.visualization.colormaps  # noqa: F401 (registers the sdoaia193 colour map)
 
 from make_stride_datasets import SPLITS, add_dataset_arguments, selection_dir
-from UNet import data
+from UNet import data, losses
 from UNet.gpu import add_gpu_argument, configure_gpu
 
 matplotlib.use("Agg")
@@ -67,22 +67,23 @@ def main():
     images, masks = (np.concatenate(batches)[..., 0] for batches in zip(*dataset.as_numpy_iterator()))
     probabilities = unet.predict(images[..., None], batch_size=4, verbose=0)[..., 0]
 
+    ious, dices = (
+        keras.ops.convert_to_numpy(metric(masks[..., None], probabilities[..., None]))
+        for metric in (losses.iou, losses.dice_coef)
+    )
+
     output_dir = args.output_dir or args.model.parent / f"{args.split}_{args.target}_c{args.confidence:g}"
     output_dir.mkdir(parents=True, exist_ok=True)
     rows = []
-    for (aia_path, _), image, mask, probability in zip(samples, images, masks, probabilities):
+    for (aia_path, _), image, mask, probability, iou, dice in zip(samples, images, masks, probabilities, ious, dices):
         date = aia_path.name.removesuffix("_AIA_193.fits")
-        target, predicted = mask > 0, probability >= 0.5
-        intersection, union = (target & predicted).sum(), (target | predicted).sum()
-        iou = intersection / union if union else np.nan
-        dice = 2 * intersection / (target.sum() + predicted.sum()) if union else np.nan
         rows.append(
             {
                 "date": date,
                 "iou": iou,
-                "dice": dice,
-                "target_fraction": target.mean(),
-                "predicted_fraction": predicted.mean(),
+                "dice_coef": dice,
+                "target_fraction": mask.mean(),
+                "predicted_fraction": (probability > 0.5).mean(),
             }
         )
         plot(output_dir / f"{date}.png", f"{date}   IoU {iou:.2f}", image, mask, probability)
@@ -90,7 +91,7 @@ def main():
     metrics = pd.DataFrame(rows)
     metrics.to_csv(output_dir / "metrics.csv", index=False, float_format="%.4f")
     print(metrics.to_string(index=False, float_format="%.3f"))
-    print(f"Mean IoU {metrics.iou.mean():.3f}, mean Dice {metrics.dice.mean():.3f} over {len(metrics)} images")
+    print(f"Mean IoU {metrics.iou.mean():.3f}, mean Dice coefficient {metrics.dice_coef.mean():.3f} over {len(metrics)} images")
     print(f"Figures and metrics.csv: {output_dir}")
 
 
