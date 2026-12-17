@@ -1,5 +1,11 @@
 from keras import Model, layers
 
+# Momentum of the moving averages that batch normalization uses outside of training. With the
+# Keras default of 0.99 they need hundreds of steps to settle, that is tens of epochs of the
+# CH_Datasets (about 10 steps per epoch): until then the validation metrics stay near zero while
+# the training metrics improve.
+BN_MOMENTUM = 0.9
+
 
 def conv_block(inputs, n_filters, ksize=3, kinit='HeNormal', activation=True, batch_norm=True):
     """
@@ -8,7 +14,7 @@ def conv_block(inputs, n_filters, ksize=3, kinit='HeNormal', activation=True, ba
     """
     x = layers.Conv2D(n_filters, ksize, padding='same', kernel_initializer=kinit)(inputs)
     if batch_norm:
-        x = layers.BatchNormalization()(x)
+        x = layers.BatchNormalization(momentum=BN_MOMENTUM)(x)
     if activation:
         x = layers.Activation('relu')(x)
     return x
