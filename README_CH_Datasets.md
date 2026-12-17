@@ -414,6 +414,16 @@ threshold of its union and pruned SPoCA maps. It has no `input_lev1/`.
   so their two panels are the same. Of the other 9, only 2011-04-12 has a
   different pruned map: a SPoCA feature confirmed by a STRIDE region of
   confidence 0.86 is kept at 0.8 and removed at 0.9.
+  A third panel shows the pruned SPoCA map of the right panel and the STRIDE
+  regions (≥ 0.9, and 0.8 to 0.9) on the SOLIS 630.15 nm magnetogram that
+  STRIDE used (`../In/Mag`, same day as the He I image). The masks are
+  reprojected to the pixel grid of the magnetogram and rotated differentially
+  to the middle of its scan (`DATE-AVG`), which is between 6 h 13 min before
+  and 21 min after the middle of the He I scan for the test maps (1 h 45 min
+  before in the median): the STRIDE
+  map from its own grid (that of the He I image), the SPoCA map from the AIA
+  grid. The magnetogram is read as in `overlay_stride_on_aia.py`: observer on
+  Earth, and solar west on the right although its header has `CDELT1 < 0`.
 
 ## Selection
 
