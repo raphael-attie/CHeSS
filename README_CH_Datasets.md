@@ -31,6 +31,7 @@ CH_Datasets/
 │   ├── input_lev1/            <date>_AIA_193_lev1.fits   the same AIA exposure, JSOC level 1
 │   ├── target/                <date>_ensemble_map.fits   STRIDE-CH confidence map
 │   ├── target_union/          <date>_union_map.fits      union of the STRIDE and SPoCA coronal holes
+│   ├── target_spoca_pruned/   <date>_SPoCA_pruned_map.fits  SPoCA coronal holes confirmed by STRIDE
 │   └── spoca/                 <date>_SPoCA_events.json   SPoCA coronal holes from the HEK
 │                              <date>_SPoCA_mask.fits     the same, filled on the AIA grid
 ├── validation/                same layout
@@ -302,6 +303,43 @@ The union is `data > 0`; `data & 1` is the thresholded STRIDE map and
 - **Header.** The WCS, date and observer are those of the AIA input.
   `STRIDE_T`, `STRIDEFN`, `SPOCA_T`, `SPOCAFN`, `NSPOCA` and `CONF_THR` record
   where each part comes from.
+
+## Pruned SPoCA targets (SPoCA confirmed by STRIDE)
+
+`<split>/target_spoca_pruned/<date>_SPoCA_pruned_map.fits` is a third kind of
+target, made by `make_pruned_spoca_targets.py` of the CHeSS repository.
+Filaments are dark at 193 Å like coronal holes, and SPoCA can take them for
+coronal holes, while the more restrictive STRIDE maps leave them out. A SPoCA
+feature is therefore kept only when STRIDE finds a coronal hole in it. The
+image (5000 x 5000 `uint8`, compressed, in extension 1) is on the grid and at
+the time of the AIA 193 input, like the union maps it is derived from:
+
+| Value | Meaning |
+|---|---|
+| 0 | no coronal hole, and everything outside the disk |
+| 1 | SPoCA feature kept: the pruned target is `data == 1` |
+| 2 | SPoCA feature removed (`data > 0` is the original SPoCA mask) |
+
+- **Rule.** A feature is a connected area of the SPoCA mask (touching or
+  overlapping polygons count as one). It is kept when at least 1 % of its
+  pixels (`MIN_OVLP`) are in the STRIDE map (confidence ≥ 0.9), and removed
+  entirely otherwise.
+- **What was removed.** The masks hold 576 features of 100 pixels or more, of
+  which 398 were removed (30 % of the SPoCA area). Every removed feature has no
+  STRIDE pixel at all: no feature lies between 0 and 1 %, and the smallest
+  overlap of a kept feature is 1.2 %. Another 499 "features" are specks of 1 to
+  about 100 pixels left by the filling of thin polygons along the limb; all but
+  one are removed. 14 maps (9 train, 2 validation, 3 test) keep no SPoCA
+  feature, the dates where the two sources do not overlap.
+- **Caveat.** STRIDE often has no polar coronal hole where SPoCA draws one
+  along the limb, and misses some dark areas SPoCA outlines, so the pruning
+  removes more than filaments: anything STRIDE does not confirm.
+- **Records.** `spoca_pruned_features.csv` lists every feature with its area
+  and its overlap with STRIDE; `index.csv` has `spoca_pruned_path`,
+  `spoca_n_features`, `spoca_n_removed` and `spoca_removed_area_fraction`.
+- **Figures.** `figures/spoca_pruned/` shows, for the test set, the kept and
+  removed features and the STRIDE map on the AIA 193 input
+  (`overlay_pruned_spoca_on_aia.py`).
 
 ## Selection
 
