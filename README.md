@@ -18,24 +18,28 @@ The graph below illustrates one of our UNet architectures:
 
 ### Training a model
 
-The code in `UNet/` runs on TensorFlow with Keras 3 (checked with TensorFlow 2.21 and 2.22). It trains a U-Net, with or without residual blocks, on the STRIDE `CH_Datasets` described in [README_CH_Datasets.md](README_CH_Datasets.md). Run it from the repository root, with the Python of the environment described below:
+The code in `UNet/` runs on TensorFlow with Keras 3 (checked with TensorFlow 2.21 and 2.22). It trains a U-Net, with or without residual blocks, on the STRIDE `CH_Datasets` described in [README_CH_Datasets.md](README_CH_Datasets.md) or on the ACWE masks described [below](#acwe-masks). Run it from the repository root, with the Python of the environment described below:
 
 ```bash
 python -m UNet.train --target union --confidence 0.9
 python -m UNet.predict runs/union_c0.9_512/best.keras --target union --confidence 0.9 --split test
+python -m UNet.train --target acwe
+python -m UNet.predict runs/acwe_512/best.keras --target acwe --figures 24
 ```
 
 | Option of `UNet.train` | Default | Meaning |
 |---|---|---|
-| `--target` | `union` | Kind of target: `union` (STRIDE or SPoCA), `spoca_pruned` (SPoCA features confirmed by STRIDE), `stride` or `spoca` (each one alone). |
-| `--confidence` | `0.9` | Selection of the maps, `CH_Datasets/confidence_<c>`: `0.9` or `0.8`. |
+| `--target` | `union` | Kind of target: `union` (STRIDE or SPoCA), `spoca_pruned` (SPoCA features confirmed by STRIDE), `stride` or `spoca` (each one alone), or `acwe` (the ACWE masks, with their own images). |
+| `--confidence` | `0.9` | Selection of the maps, `CH_Datasets/confidence_<c>`: `0.9` or `0.8`. Not used with `acwe`. |
+| `--train-samples`, `--validation-samples` | all | Use only that many images, evenly spread in time. |
+| `--cache-dir` | none | Keep the reduced images there, for the next runs. Empty it when the files of a dataset or their processing change. |
 | `--size` | `512` | Side of the training images in pixels, a divisor of 4096. |
 | `--batch-size`, `--epochs`, `--learning-rate` | `8`, `50`, `0.001` | |
 | `--bce-weight`, `--dice-weight` | `1`, `1` | Weights of the binary cross-entropy and of the soft Dice loss in the loss. A weight of 0 removes a term. |
 | `--monitor` | `val_iou` | Validation quantity that selects `best.keras`: `val_iou`, `val_dice_coef` or `val_loss`. |
 | `--filters` | `64 128 256 512 1024` | Filters of each level of the U-Net, the last one being the bridge. |
 | `--res-block`, `--no-res-block` | residual blocks | |
-| `--run-dir` | `runs/<target>_c<confidence>_<size>` | Where the results go. |
+| `--run-dir` | `runs/<target>_c<confidence>_<size>`, or `runs/acwe_<size>` | Where the results go. |
 | `--gpu-memory` | none | GPU memory to reserve, in GB. Needed on the spark server, see below. |
 
 The inputs are the AIA 193 images, divided by their exposure time, cropped to their central 4096 x 4096 pixels (the grid of the HMI magnetograms, which holds the whole disk), averaged over blocks of pixels down to the training size, and scaled linearly from 0 to 2000 DN/s to the range 0 to 1. The targets are reduced in the same way. The training images are flipped at random.
@@ -46,11 +50,33 @@ The loss and the quality metrics are in `UNet/losses.py`. They are those of the 
 - The quality metrics are the intersection over union (`iou`) and the Dice coefficient (`dice_coef`) of the coronal hole class, for the prediction thresholded at 0.5.
 - Every quantity is computed per image, then averaged over the images. A constant of 1e-6 in each ratio gives a score of 1 to an image with no coronal hole in the target nor in the prediction.
 
-`UNet.train` writes the best model by the validation quantity of `--monitor` (`best.keras`), the loss, its two terms before weighting (`bce`, `dice_loss`) and the two metrics of every epoch (`history.csv`, `history.png`), and its options (`config.json`). `UNet.predict` evaluates a saved model on one split: it writes one figure per image, with the outlines of the target and of the prediction, and `metrics.csv` with the IoU and the Dice coefficient of each image.
+`UNet.train` writes the best model by the validation quantity of `--monitor` (`best.keras`), the loss, its two terms before weighting (`bce`, `dice_loss`) and the two metrics of every epoch (`history.csv`, `history.png`), and its options with the number of images (`config.json`).
+
+`UNet.predict` evaluates a saved model on one split. It writes one figure per image (or `--figures N` of them), with the outlines of the target and of the prediction, and:
+
+- `metrics.csv`: for each image, the IoU, the Dice coefficient, the F1 score of the outline, and the areas in pixels of the target, of the prediction and of their overlap.
+- `scores.json`: the scores of the split (`UNet/scores.py`). The IoU and the Dice coefficient are given twice. The mean over the images gives every image the same weight, whatever the area of its coronal holes, and an image with no coronal hole in the target nor in the prediction scores 1. The pooled score is that of all the pixels of the split taken as one image, so the large coronal holes dominate it. The pooled precision and recall tell whether a model draws too much or too little.
+- `predictions.npz`: the predicted probabilities.
+
+The F1 score of the outline (`boundary_f1`) measures what the overlap of areas does not: the fraction of the predicted outline within 3 pixels of the target outline (precision) and the reverse (recall), combined as their harmonic mean. At 512 x 512, 3 pixels are 12 arcsec.
 
 On the GPU of the spark server, with the default options, the first epoch takes about 5 minutes (TensorFlow compiles the model and tunes its convolutions), each of the next ones about 10 s, and the run uses 18 GB of GPU memory.
 
-`UNet/data.py` separates what is specific to a set of targets (the list of its samples and how to read one, `stride_dataset`) from what is common to all (`make_dataset`), so that other targets can be added with one function of the first kind.
+`UNet/data.py` separates what is specific to a set of targets (the list of its samples and how to read one: `stride_dataset`, `acwe_dataset`) from what is common to all (`make_dataset`), so that other targets can be added with one function of the first kind.
+
+### ACWE masks
+
+`~/data/CHESS/Laura_Boucheron/Orig_Res_ACWE/Scaled` holds one ACWE segmentation per hour of Carrington rotations 2099, 2100, 2101 (July to October 2010) and 2133 (January and February 2013), without the AIA images. `make_acwe_dataset.py` pairs them with images and splits them:
+
+- **Images.** Each mask gets the HelioCloud level 2 AIA 193 image closest in time, the same product as the inputs of the STRIDE sets, so that a model sees the same kind of input whatever its targets. The 2379 images (37 GB) are in `Orig_Res_ACWE/AIA_193_lev2`.
+- **Time.** The level 2 series keeps the exposure taken 12 s before the one each mask was made from (12.0 s for 2369 of them, 13.5 s at most). The Sun rotates by 0.03 arcsec at most in that time, so nothing is shifted.
+- **Grid.** A mask is on the grid of its AIA level 1.5 image (4096 x 4096 pixels of 0.6 arcsec), the image on 5000 x 5000 pixels of 0.5 arcsec. Both are north up and centred on the disk, so the data loader puts the mask on the grid of the image by a change of scale, taking the nearest pixel (`regrid_mask` in `UNet/data.py`). On 8 masks spread over the period, this gives the same result as a reprojection with the two WCS to within a few hundred outline pixels (IoU of 0.995 to 1).
+- **Sets.** Masks an hour apart are nearly the same image, so the sets are whole stretches of time and no test mask is within 5 days of a training mask: 1551 training masks (CR 2099, CR 2100 and the first 60 % of CR 2133), 415 validation masks (first half of CR 2101, next 20 % of CR 2133) and 413 test masks (second half of CR 2101, last 20 % of CR 2133).
+- **Index.** `Orig_Res_ACWE/index.csv` has one row per mask: its set, the paths and times of the mask and of its image, and the time between them. The mask found in the folders of two successive rotations is listed once.
+
+### Comparing architectures and sets of targets
+
+`sh UNet/run_comparison.sh` trains the U-Net and the Res-UNet on the union and pruned SPoCA targets (confidence 0.8) and on the ACWE masks, with three seeds, and evaluates each run on its test set. The ACWE masks are used twice: with all their training images, and with 112 training and 23 validation images, as many as in the STRIDE sets, to separate the effect of the targets from that of their number. `python -m UNet.compare` then writes to `runs/comparison/figures` the test scores of all the runs (`scores.csv`, `summary.csv`), figures comparing the two architectures on each set of targets, the two STRIDE sets for each architecture and the ACWE masks with the STRIDE sets, and the test images with the target and the predictions of the two architectures side by side.
 
 ### Other tools
 
