@@ -1,6 +1,6 @@
-"""Evaluate a trained model on one split of CH_Datasets and plot its predictions.
+"""Evaluate a trained model on one split of a set of targets and plot its predictions.
 
-For every sample of the split, a figure shows the AIA 193 image with the
+For a sample of the split, a figure shows the AIA 193 image with the
 outlines of the target and of the prediction, next to the predicted
 probability of coronal hole. metrics.csv gives the IoU and the Dice coefficient
 of each prediction, thresholded at 0.5 (UNet/losses.py).
@@ -22,7 +22,7 @@ import numpy as np
 import pandas as pd
 import sunpy.visualization.colormaps  # noqa: F401 (registers the sdoaia193 colour map)
 
-from make_stride_datasets import SPLITS, add_dataset_arguments, selection_dir
+from make_stride_datasets import SPLITS
 from UNet import data, losses
 from UNet.gpu import add_gpu_argument, configure_gpu
 
@@ -50,9 +50,9 @@ def plot(path, title, image, mask, probability):
 def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("model", type=Path, help="model saved by UNet.train (.keras)")
-    add_dataset_arguments(parser)
-    parser.add_argument("--target", default="union", choices=data.STRIDE_TARGETS, help="kind of target")
+    data.add_target_arguments(parser)
     parser.add_argument("--split", default="test", choices=SPLITS)
+    parser.add_argument("--figures", type=int, help="plot that many images only, evenly spread in time. Default: all")
     parser.add_argument("--output-dir", type=Path, help="default: <split>_<target>_c<confidence> next to the model")
     add_gpu_argument(parser)
     args = parser.parse_args()
@@ -62,8 +62,7 @@ def main():
     # compile=False: the training loss is not needed to predict.
     unet = keras.saving.load_model(args.model, compile=False)
     size = unet.input_shape[1]
-    samples, read = data.stride_dataset(selection_dir(args), args.split, args.target)
-    dataset = data.make_dataset(samples, read, size, batch_size=4)
+    samples, dataset = data.split_dataset(args, args.split, size, batch_size=4)
     images, masks = (np.concatenate(batches)[..., 0] for batches in zip(*dataset.as_numpy_iterator()))
     probabilities = unet.predict(images[..., None], batch_size=4, verbose=0)[..., 0]
 
@@ -72,11 +71,11 @@ def main():
         for metric in (losses.iou, losses.dice_coef)
     )
 
-    output_dir = args.output_dir or args.model.parent / f"{args.split}_{args.target}_c{args.confidence:g}"
+    output_dir = args.output_dir or args.model.parent / f"{args.split}_{data.target_name(args)}"
     output_dir.mkdir(parents=True, exist_ok=True)
+    plotted = range(len(samples)) if not args.figures else np.linspace(0, len(samples) - 1, args.figures).round().astype(int)
     rows = []
-    for (aia_path, _), image, mask, probability, iou, dice in zip(samples, images, masks, probabilities, ious, dices):
-        date = aia_path.name.removesuffix("_AIA_193.fits")
+    for i, ((date, _, _), image, mask, probability, iou, dice) in enumerate(zip(samples, images, masks, probabilities, ious, dices)):
         rows.append(
             {
                 "date": date,
@@ -86,7 +85,8 @@ def main():
                 "predicted_fraction": (probability > 0.5).mean(),
             }
         )
-        plot(output_dir / f"{date}.png", f"{date}   IoU {iou:.2f}", image, mask, probability)
+        if i in plotted:
+            plot(output_dir / f"{date}.png", f"{date}   IoU {iou:.2f}", image, mask, probability)
 
     metrics = pd.DataFrame(rows)
     metrics.to_csv(output_dir / "metrics.csv", index=False, float_format="%.4f")

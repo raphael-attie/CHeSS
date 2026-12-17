@@ -1,13 +1,14 @@
 """Train a U-Net to segment coronal holes in AIA 193 images.
 
-The training and validation sets are those of one selection of the STRIDE
-CH_Datasets (--confidence), with one of its kinds of targets (--target, see
-README_CH_Datasets.md):
+The training and validation sets are those of one set of targets (--target).
+Four are the kinds of targets of one selection of the STRIDE CH_Datasets
+(--confidence, see README_CH_Datasets.md), the fifth has its own images:
 
     union          STRIDE or SPoCA
     spoca_pruned   SPoCA features confirmed by STRIDE
     stride         STRIDE alone
     spoca          SPoCA alone
+    acwe           ACWE masks, one per hour of four Carrington rotations (make_acwe_dataset.py)
 
 The loss is a weighted sum of the binary cross-entropy and of the soft Dice
 loss (--bce-weight, --dice-weight), and the quality metrics are the IoU and
@@ -19,6 +20,7 @@ history.png) and the options of the run (config.json).
 
 Usage, from the repository root:
     python -m UNet.train [--target union] [--confidence 0.9] [--size 512] [--epochs 50]
+    python -m UNet.train --target acwe
 """
 
 import argparse
@@ -30,7 +32,6 @@ import matplotlib
 import numpy as np
 import tensorflow as tf
 
-from make_stride_datasets import add_dataset_arguments, selection_dir
 from UNet import data, losses
 from UNet.gpu import add_gpu_argument, configure_gpu
 from UNet.model import unet_model
@@ -61,8 +62,9 @@ def plot_history(history, path):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    add_dataset_arguments(parser)
-    parser.add_argument("--target", default="union", choices=data.STRIDE_TARGETS, help="kind of target")
+    data.add_target_arguments(parser)
+    parser.add_argument("--train-samples", type=int, help="train on that many samples only, evenly spread in time")
+    parser.add_argument("--validation-samples", type=int, help="validate on that many samples only, likewise")
     parser.add_argument("--size", type=int, default=512, help="side of the training images, a divisor of 4096")
     parser.add_argument("--batch-size", type=int, default=8)
     parser.add_argument("--epochs", type=int, default=50)
@@ -84,23 +86,22 @@ def main():
     )
     parser.add_argument("--res-block", action=argparse.BooleanOptionalAction, default=True, help="residual blocks")
     parser.add_argument("--seed", type=int, default=0)
-    parser.add_argument("--run-dir", type=Path, help="default: runs/<target>_c<confidence>_<size>")
+    parser.add_argument("--run-dir", type=Path, help="default: runs/<target>_c<confidence>_<size>, or runs/acwe_<size>")
     add_gpu_argument(parser)
     args = parser.parse_args()
 
     configure_gpu(args.gpu_memory)
     keras.utils.set_random_seed(args.seed)
 
-    run_dir = args.run_dir or Path("runs") / f"{args.target}_c{args.confidence:g}_{args.size}"
+    run_dir = args.run_dir or Path("runs") / f"{data.target_name(args)}_{args.size}"
     run_dir.mkdir(parents=True, exist_ok=True)
     (run_dir / "config.json").write_text(json.dumps(vars(args), default=str, indent=2))
 
-    dataset_dir = selection_dir(args)
-    train_samples, read = data.stride_dataset(dataset_dir, "train", args.target)
-    validation_samples, _ = data.stride_dataset(dataset_dir, "validation", args.target)
-    print(f"{dataset_dir}: {len(train_samples)} training and {len(validation_samples)} validation samples")
-    train = data.make_dataset(train_samples, read, args.size, args.batch_size, training=True)
-    validation = data.make_dataset(validation_samples, read, args.size, args.batch_size)
+    train_samples, train = data.split_dataset(args, "train", args.size, args.batch_size, True, args.train_samples)
+    validation_samples, validation = data.split_dataset(
+        args, "validation", args.size, args.batch_size, n_samples=args.validation_samples
+    )
+    print(f"{data.target_name(args)}: {len(train_samples)} training and {len(validation_samples)} validation samples")
 
     unet = unet_model((args.size, args.size, 1), n_classes=1, filters=args.filters, res_block=args.res_block)
     unet.compile(
