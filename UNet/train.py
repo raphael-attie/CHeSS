@@ -9,9 +9,13 @@ README_CH_Datasets.md):
     stride         STRIDE alone
     spoca          SPoCA alone
 
-The run directory gets the model with the best validation IoU (best.keras),
-the metrics of every epoch (history.csv and history.png) and the options of
-the run (config.json).
+The loss is a weighted sum of the binary cross-entropy and of the soft Dice
+loss (--bce-weight, --dice-weight), and the quality metrics are the IoU and
+the Dice coefficient of the thresholded prediction (UNet/losses.py).
+
+The run directory gets the best model by the validation quantity of --monitor
+(best.keras), the loss and metrics of every epoch (history.csv and
+history.png) and the options of the run (config.json).
 
 Usage, from the repository root:
     python -m UNet.train [--target union] [--confidence 0.9] [--size 512] [--epochs 50]
@@ -23,10 +27,11 @@ from pathlib import Path
 
 import keras
 import matplotlib
+import numpy as np
 import tensorflow as tf
 
 from make_stride_datasets import add_dataset_arguments, selection_dir
-from UNet import data
+from UNet import data, losses
 from UNet.gpu import add_gpu_argument, configure_gpu
 from UNet.model import unet_model
 
@@ -34,21 +39,19 @@ matplotlib.use("Agg")
 import matplotlib.pyplot as plt  # noqa: E402
 
 
-def bce_dice_loss(y_true, y_pred):
-    """Binary cross-entropy plus Dice loss.
-
-    Coronal holes cover a few percent of an image. The Dice term, a ratio of areas, keeps the
-    model from settling on "no coronal hole anywhere", which the cross-entropy alone rewards.
-    """
-    return keras.losses.binary_crossentropy(y_true, y_pred) + keras.losses.dice(y_true, y_pred)
+# Validation quantities that can select the best model, and whether the best is the lowest or
+# the highest. The Surya fine-tuning selects on val_loss.
+MONITORS = {"val_loss": "min", "val_iou": "max", "val_dice_coef": "max"}
 
 
 def plot_history(history, path):
+    """Left: the loss and its two terms, before weighting. Right: the quality metrics."""
     fig, axes = plt.subplots(1, 2, figsize=(12, 5), constrained_layout=True)
-    for ax, metric in zip(axes, ("loss", "iou")):
-        ax.plot(history[metric], label="training")
-        ax.plot(history[f"val_{metric}"], label="validation")
-        ax.set(xlabel="Epoch", ylabel=metric)
+    for ax, names in zip(axes, (("loss", "bce", "dice_loss"), ("iou", "dice_coef"))):
+        for name in names:
+            (line,) = ax.plot(history[name], label=f"{name}, training")
+            ax.plot(history[f"val_{name}"], "--", color=line.get_color(), label=f"{name}, validation")
+        ax.set(xlabel="Epoch")
         ax.grid()
         ax.legend()
     axes[0].set_yscale("log")  # the loss of the first epochs is several times that of the others
@@ -64,6 +67,14 @@ def main():
     parser.add_argument("--batch-size", type=int, default=8)
     parser.add_argument("--epochs", type=int, default=50)
     parser.add_argument("--learning-rate", type=float, default=1e-3)
+    parser.add_argument("--bce-weight", type=float, default=1.0, help="weight of the binary cross-entropy in the loss")
+    parser.add_argument("--dice-weight", type=float, default=1.0, help="weight of the soft Dice loss in the loss")
+    parser.add_argument(
+        "--monitor",
+        default="val_iou",
+        choices=MONITORS,
+        help="validation quantity that selects best.keras",
+    )
     parser.add_argument(
         "--filters",
         type=int,
@@ -94,9 +105,10 @@ def main():
     unet = unet_model((args.size, args.size, 1), n_classes=1, filters=args.filters, res_block=args.res_block)
     unet.compile(
         optimizer=keras.optimizers.Adam(learning_rate=args.learning_rate),
-        loss=bce_dice_loss,
-        # IoU of the coronal hole class alone: the background would dominate an accuracy.
-        metrics=[keras.metrics.BinaryIoU(target_class_ids=[1], threshold=0.5, name="iou")],
+        loss=losses.bce_dice_loss(args.bce_weight, args.dice_weight),
+        # The two terms of the loss before weighting, then the quality metrics. All are of the
+        # coronal hole class alone: the background would dominate an accuracy.
+        metrics=[losses.bce, losses.dice_loss, losses.iou, losses.dice_coef],
     )
     history = unet.fit(
         train,
@@ -105,7 +117,9 @@ def main():
         shuffle=False,  # the training dataset reshuffles itself
         verbose=2,
         callbacks=[
-            keras.callbacks.ModelCheckpoint(run_dir / "best.keras", monitor="val_iou", mode="max", save_best_only=True),
+            keras.callbacks.ModelCheckpoint(
+                run_dir / "best.keras", monitor=args.monitor, mode=MONITORS[args.monitor], save_best_only=True
+            ),
             keras.callbacks.CSVLogger(run_dir / "history.csv"),
         ],
     )
@@ -113,7 +127,9 @@ def main():
     if tf.config.list_physical_devices("GPU"):
         peak = tf.config.experimental.get_memory_info("GPU:0")["peak"]
         print(f"Peak GPU memory used: {peak / 2**30:.1f} GB")
-    print(f"Best validation IoU: {max(history.history['val_iou']):.3f}. Model: {run_dir / 'best.keras'}")
+    best = getattr(np, f"arg{MONITORS[args.monitor]}")(history.history[args.monitor])
+    scores = ", ".join(f"{name} {history.history[name][best]:.3f}" for name in ("val_loss", "val_iou", "val_dice_coef"))
+    print(f"Best epoch by {args.monitor}: {best + 1} ({scores}). Model: {run_dir / 'best.keras'}")
 
 
 if __name__ == "__main__":
