@@ -8,8 +8,9 @@ coronal hole in it: a feature is a connected area of the SPoCA mask, and it is
 kept when at least MIN_OVERLAP of its pixels belong to the STRIDE map
 (confidence >= CONFIDENCE_THRESHOLD of make_stride_datasets.py). Otherwise the
 whole feature is removed, unless it is polar: STRIDE often has no polar coronal
-hole, so a feature that reaches beyond POLAR_LATITUDE (north or south,
-heliographic) is always kept, whole, whatever its overlap with STRIDE.
+hole, so a feature with more than MIN_POLAR_FRACTION of its pixels beyond
+POLAR_LATITUDE (north or south, heliographic) is always kept, whatever its
+overlap with STRIDE. A feature is kept or removed whole, never cut.
 
 The two masks are read from the union maps of ``make_union_targets.py``
 (``CH_Datasets/<split>/target_union/``), where they are already on the pixel
@@ -47,7 +48,8 @@ from make_stride_datasets import CONFIDENCE_THRESHOLD, DATASET_DIR_NAME, DEFAULT
 from make_union_targets import SPOCA, STRIDE
 
 MIN_OVERLAP = 0.01  # smallest fraction of a SPoCA feature that must be in the STRIDE map
-POLAR_LATITUDE = 60 * u.deg  # features reaching beyond it, north or south, are always kept
+POLAR_LATITUDE = 60 * u.deg  # north or south
+MIN_POLAR_FRACTION = 0.5  # a feature with more of its pixels beyond POLAR_LATITUDE is always kept
 KEPT, REMOVED = 1, 2
 INDEX_COLUMNS = ["spoca_pruned_path", "spoca_n_features", "spoca_n_removed", "spoca_removed_area_fraction"]
 
@@ -70,7 +72,7 @@ def process(dataset_dir, row):
     union_map = sunpy.map.Map(union_hdu.data, union_hdu.header)
     latitude = union_map.pixel_to_world(columns * u.pix, rows * u.pix).heliographic_stonyhurst.lat
     polar_px = ndimage.sum_labels(abs(latitude) > POLAR_LATITUDE, labels[rows, columns], ids)
-    polar = polar_px > 0
+    polar = polar_px / area > MIN_POLAR_FRACTION
     kept = confirmed | polar
     data = np.where(spoca, np.r_[False, kept][labels] * (KEPT - REMOVED) + REMOVED, 0).astype(np.uint8)
 
@@ -82,12 +84,14 @@ def process(dataset_dir, row):
     header["COMMENT"] = "Same pixel grid and time as the AIA 193 input (AIAFN)"
     header["MIN_OVLP"] = (MIN_OVERLAP, "min fraction of a feature in the STRIDE map")
     header["NFEAT"] = (n, "number of connected SPoCA features")
-    header["POLARLAT"] = (POLAR_LATITUDE.value, "[deg] features reaching beyond are kept")
+    header["POLARLAT"] = (POLAR_LATITUDE.value, "[deg] latitude beyond which a pixel is polar")
+    header["MIN_POLR"] = (MIN_POLAR_FRACTION, "features with a larger polar fraction are kept")
     header["NPOLAR"] = (int((polar & ~confirmed).sum()), "features kept only for being polar")
     header["NREMOVED"] = (int((~kept).sum()), "number of removed features")
     header["HISTORY"] = "SPoCA features (connected areas) with less than MIN_OVLP of their"
     header["HISTORY"] = "pixels in the STRIDE map (confidence >= CONF_THR) are removed,"
-    header["HISTORY"] = "except those reaching beyond POLARLAT of heliographic latitude"
+    header["HISTORY"] = "except those with more than MIN_POLR of their pixels beyond"
+    header["HISTORY"] = "POLARLAT of heliographic latitude, north or south"
     name = row.filename.replace("ensemble_map", "SPoCA_pruned_map")
     path = dataset_dir / row.split / "target_spoca_pruned" / name
     path.parent.mkdir(exist_ok=True)

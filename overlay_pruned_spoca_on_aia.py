@@ -4,7 +4,7 @@ One figure per map of a set, to check ``make_pruned_spoca_targets.py``: the
 AIA 193 image with the contours of the SPoCA features that were kept, of those
 that were removed, and of the STRIDE map (confidence >= CONFIDENCE_THRESHOLD)
 that decided between them, and the two parallels of POLAR_LATITUDE beyond
-which a feature is kept without STRIDE. The masks are on the pixel grid of the
+which the polar pixels of a feature are counted. The masks are on the pixel grid of the
 AIA image (``target_spoca_pruned`` and ``target_union`` maps), so nothing is
 reprojected.
 
@@ -30,7 +30,7 @@ from matplotlib.colors import LogNorm
 from matplotlib.lines import Line2D
 from sunpy.coordinates import HeliographicStonyhurst
 
-from make_pruned_spoca_targets import KEPT, MIN_OVERLAP, POLAR_LATITUDE, REMOVED
+from make_pruned_spoca_targets import KEPT, MIN_OVERLAP, MIN_POLAR_FRACTION, POLAR_LATITUDE, REMOVED
 from make_stride_datasets import CONFIDENCE_THRESHOLD, DATASET_DIR_NAME, DEFAULT_STRIDE_DIR
 from make_union_targets import STRIDE
 
@@ -65,7 +65,7 @@ def plot(dataset_dir, row, png_path):
     ax.legend(
         handles=[
             Line2D([], [], color=STRIDE_COLOR, label=f"STRIDE CH (confidence ≥ {CONFIDENCE_THRESHOLD})"),
-            Line2D([], [], color=KEPT_COLOR, label=f"SPoCA kept (≥ {MIN_OVERLAP:.0%} in STRIDE, or polar)"),
+            Line2D([], [], color=KEPT_COLOR, label=f"SPoCA kept (≥ {MIN_OVERLAP:.0%} in STRIDE, or > {MIN_POLAR_FRACTION:.0%} polar)"),
             Line2D([], [], color=REMOVED_COLOR, linestyle="dashed", label="SPoCA removed"),
             Line2D([], [], color=PARALLEL_COLOR, linestyle="dotted", label=f"latitude ±{POLAR_LATITUDE.value:.0f}°"),
         ],
