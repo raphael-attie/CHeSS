@@ -15,3 +15,6 @@ trainedUNet_resNet_1/
 
 # Python virtual environment (managed by uv)
 .venv/
+
+# GPU conda environment on the spark server
+.venv-gpu/
