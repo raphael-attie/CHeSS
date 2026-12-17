@@ -12,12 +12,13 @@ RUNS=runs/comparison
 COMMON="--cache-dir runs/cache --gpu-memory 32"
 
 run() {  # run <name> <options of the set of targets> <options of UNet.predict> <options of UNet.train>
-    name=$1 target=$2 predict=$3 train=$4
-    if ls $RUNS/$name/test_*/scores.json > /dev/null 2>&1; then return; fi
-    echo "=== $name"
-    $PYTHON -m UNet.train --run-dir $RUNS/$name $COMMON $target $train > $RUNS/$name.log 2>&1
-    $PYTHON -m UNet.predict $RUNS/$name/best.keras $COMMON $target $predict >> $RUNS/$name.log 2>&1
-    tail -n 2 $RUNS/$name.log
+    # sh has no local variables: these names must differ from those of the loops below.
+    run_name=$1 run_target=$2 run_predict=$3 run_train=$4
+    if ls $RUNS/$run_name/test_*/scores.json > /dev/null 2>&1; then return; fi
+    echo "=== $run_name"
+    $PYTHON -m UNet.train --run-dir $RUNS/$run_name $COMMON $run_target $run_train > $RUNS/$run_name.log 2>&1
+    $PYTHON -m UNet.predict $RUNS/$run_name/best.keras $COMMON $run_target $run_predict >> $RUNS/$run_name.log 2>&1
+    tail -n 2 $RUNS/$run_name.log
 }
 
 mkdir -p $RUNS
