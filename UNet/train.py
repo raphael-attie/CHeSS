@@ -16,7 +16,7 @@ the Dice coefficient of the thresholded prediction (UNet/losses.py).
 
 The run directory gets the best model by the validation quantity of --monitor
 (best.keras), the loss and metrics of every epoch (history.csv and
-history.png) and the options of the run (config.json).
+history.png), and the options of the run with the number of images (config.json).
 
 Usage, from the repository root:
     python -m UNet.train [--target union] [--confidence 0.9] [--size 512] [--epochs 50]
@@ -95,13 +95,14 @@ def main():
 
     run_dir = args.run_dir or Path("runs") / f"{data.target_name(args)}_{args.size}"
     run_dir.mkdir(parents=True, exist_ok=True)
-    (run_dir / "config.json").write_text(json.dumps(vars(args), default=str, indent=2))
 
     train_samples, train = data.split_dataset(args, "train", args.size, args.batch_size, True, args.train_samples)
     validation_samples, validation = data.split_dataset(
         args, "validation", args.size, args.batch_size, n_samples=args.validation_samples
     )
     print(f"{data.target_name(args)}: {len(train_samples)} training and {len(validation_samples)} validation samples")
+    config = vars(args) | {"train_images": len(train_samples), "validation_images": len(validation_samples)}
+    (run_dir / "config.json").write_text(json.dumps(config, default=str, indent=2))
 
     unet = unet_model((args.size, args.size, 1), n_classes=1, filters=args.filters, res_block=args.res_block)
     unet.compile(
