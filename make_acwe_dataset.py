@@ -28,6 +28,7 @@ Usage: uv run python make_acwe_dataset.py [--acwe-dir PATH]
 """
 
 import argparse
+import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -61,11 +62,17 @@ def split_of(rotation, rank):
 
 
 def download(mask_time, cache_dir):
-    try:
-        return get_file(AIA, mask_time, cache_dir)
-    except RuntimeError as error:
-        print(f"Left out: {error}")
-        return None
+    """The level 2 image closest to a mask (path, address, header), or None if none is good."""
+    for attempt in range(5):  # the bucket resets a connection now and then
+        try:
+            return get_file(AIA, mask_time, cache_dir)
+        except RuntimeError as error:
+            print(f"Left out: {error}")
+            return None
+        except OSError as error:
+            print(f"{mask_time.isot}: {error}, attempt {attempt + 1}")
+            time.sleep(10 * (attempt + 1))
+    raise RuntimeError(f"could not download the image of {mask_time.isot}")
 
 
 def main():
