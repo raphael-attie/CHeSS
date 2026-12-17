@@ -7,7 +7,9 @@ the filaments out. This script keeps a SPoCA feature only when STRIDE finds a
 coronal hole in it: a feature is a connected area of the SPoCA mask, and it is
 kept when at least MIN_OVERLAP of its pixels belong to the STRIDE map
 (confidence >= CONFIDENCE_THRESHOLD of make_stride_datasets.py). Otherwise the
-whole feature is removed.
+whole feature is removed, unless it is polar: STRIDE often has no polar coronal
+hole, so a feature that reaches beyond POLAR_LATITUDE (north or south,
+heliographic) is always kept, whole, whatever its overlap with STRIDE.
 
 The two masks are read from the union maps of ``make_union_targets.py``
 (``CH_Datasets/<split>/target_union/``), where they are already on the pixel
@@ -34,8 +36,10 @@ from concurrent.futures import ProcessPoolExecutor
 from functools import partial
 from pathlib import Path
 
+import astropy.units as u
 import numpy as np
 import pandas as pd
+import sunpy.map
 from astropy.io import fits
 from scipy import ndimage
 
@@ -43,6 +47,7 @@ from make_stride_datasets import CONFIDENCE_THRESHOLD, DATASET_DIR_NAME, DEFAULT
 from make_union_targets import SPOCA, STRIDE
 
 MIN_OVERLAP = 0.01  # smallest fraction of a SPoCA feature that must be in the STRIDE map
+POLAR_LATITUDE = 60 * u.deg  # features reaching beyond it, north or south, are always kept
 KEPT, REMOVED = 1, 2
 INDEX_COLUMNS = ["spoca_pruned_path", "spoca_n_features", "spoca_n_removed", "spoca_removed_area_fraction"]
 
@@ -58,7 +63,15 @@ def process(dataset_dir, row):
     area = ndimage.sum_labels(spoca, labels, ids)
     in_stride = ndimage.sum_labels(stride, labels, ids)
     overlap = in_stride / area
-    kept = overlap >= MIN_OVERLAP
+    confirmed = overlap >= MIN_OVERLAP
+
+    # Heliographic latitude of the SPoCA pixels (NaN for the few just off the limb).
+    rows, columns = np.nonzero(spoca)
+    union_map = sunpy.map.Map(union_hdu.data, union_hdu.header)
+    latitude = union_map.pixel_to_world(columns * u.pix, rows * u.pix).heliographic_stonyhurst.lat
+    polar_px = ndimage.sum_labels(abs(latitude) > POLAR_LATITUDE, labels[rows, columns], ids)
+    polar = polar_px > 0
+    kept = confirmed | polar
     data = np.where(spoca, np.r_[False, kept][labels] * (KEPT - REMOVED) + REMOVED, 0).astype(np.uint8)
 
     header = union_hdu.header.copy()  # WCS, date, observer and sources of the union map
@@ -69,9 +82,12 @@ def process(dataset_dir, row):
     header["COMMENT"] = "Same pixel grid and time as the AIA 193 input (AIAFN)"
     header["MIN_OVLP"] = (MIN_OVERLAP, "min fraction of a feature in the STRIDE map")
     header["NFEAT"] = (n, "number of connected SPoCA features")
+    header["POLARLAT"] = (POLAR_LATITUDE.value, "[deg] features reaching beyond are kept")
+    header["NPOLAR"] = (int((polar & ~confirmed).sum()), "features kept only for being polar")
     header["NREMOVED"] = (int((~kept).sum()), "number of removed features")
     header["HISTORY"] = "SPoCA features (connected areas) with less than MIN_OVLP of their"
-    header["HISTORY"] = "pixels in the STRIDE map (confidence >= CONF_THR) are removed"
+    header["HISTORY"] = "pixels in the STRIDE map (confidence >= CONF_THR) are removed,"
+    header["HISTORY"] = "except those reaching beyond POLARLAT of heliographic latitude"
     name = row.filename.replace("ensemble_map", "SPoCA_pruned_map")
     path = dataset_dir / row.split / "target_spoca_pruned" / name
     path.parent.mkdir(exist_ok=True)
@@ -86,6 +102,7 @@ def process(dataset_dir, row):
             stride_px=in_stride.astype(int),
             stride_fraction_of_feature=overlap,
             feature_fraction_of_stride=in_stride / max(stride.sum(), 1),
+            polar_px=polar_px.astype(int),
             kept=kept,
         )
     )
