@@ -11,6 +11,15 @@
 
 You may install any package the code needs into this env without asking. Use `uv add <package>`: it records the dependency in `pyproject.toml`, updates `uv.lock` and installs it in `.venv`. Do not use bare `pip install`, which would leave the project files out of date. Use `uv add --dev <package>` for tools only needed during development.
 
+## Mandatory reading before training a model
+
+Before any task that trains, fine-tunes or evaluates a model on the CH_Datasets, read `README_CH_Datasets.md` (the same file as `~/data/CHESS/Jaime_Landeros/STRIDE-Data/CH_Datasets/README.md`), at least the sections "Union targets", "Pruned SPoCA targets" and "Lining up a target with its inputs". The points that are most often gotten wrong:
+
+- `target_union` and `target_spoca_pruned` are on the pixel grid and at the time of the AIA 193 input of the same date (5000 x 5000, 0.5 arcsec per pixel). Overlay them on the AIA image pixel for pixel, with no reprojection.
+- Labels: in a union map the target is `data > 0`. In a pruned SPoCA map 1 is a kept feature and 2 a removed one, so the target is `data == 1`, not `data > 0`.
+- HMI inputs are 4096 x 4096 and line up with the AIA grid and these targets after the central crop `[452:4548, 452:4548]` of the 5000 x 5000 arrays.
+- The original STRIDE maps (`target/`) are on the SOLIS grid at another time and do need the reprojection described in the README.
+
 ## On the spark server
 
 This section applies only when the repo is on the spark server (Linux aarch64, NVIDIA GB10, home `/home/rattie`). It replaces the two sections above there.
