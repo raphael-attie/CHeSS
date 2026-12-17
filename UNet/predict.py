@@ -1,9 +1,15 @@
 """Evaluate a trained model on one split of a set of targets and plot its predictions.
 
-For a sample of the split, a figure shows the AIA 193 image with the
-outlines of the target and of the prediction, next to the predicted
-probability of coronal hole. metrics.csv gives the IoU and the Dice coefficient
-of each prediction, thresholded at 0.5 (UNet/losses.py).
+For a sample of the split, a figure shows the AIA 193 image with the outlines
+of the target and of the prediction, next to the predicted probability of
+coronal hole. The output directory also gets:
+
+    metrics.csv       for each image, the IoU and the Dice coefficient of the prediction
+                      thresholded at 0.5 (UNet/losses.py), the F1 score of its outline and
+                      the areas in pixels of the target, the prediction and their overlap
+    scores.json       the scores of the whole split, averaged over the images and from all
+                      their pixels pooled together (UNet/scores.py)
+    predictions.npz   the names of the images and their predicted probabilities
 
 Give the selection (--confidence) the model was trained on: the splits of two
 selections differ, so a test map of one can be a training map of the other.
@@ -14,6 +20,7 @@ Usage, from the repository root:
 """
 
 import argparse
+import json
 from pathlib import Path
 
 import keras
@@ -23,7 +30,7 @@ import pandas as pd
 import sunpy.visualization.colormaps  # noqa: F401 (registers the sdoaia193 colour map)
 
 from make_stride_datasets import SPLITS
-from UNet import data, losses
+from UNet import data, losses, scores
 from UNet.gpu import add_gpu_argument, configure_gpu
 
 matplotlib.use("Agg")
@@ -65,34 +72,39 @@ def main():
     samples, dataset = data.split_dataset(args, args.split, size, batch_size=4)
     images, masks = (np.concatenate(batches)[..., 0] for batches in zip(*dataset.as_numpy_iterator()))
     probabilities = unet.predict(images[..., None], batch_size=4, verbose=0)[..., 0]
+    masks, predicted = masks > 0.5, probabilities > 0.5
+    names = [name for name, _, _ in samples]
 
     ious, dices = (
-        keras.ops.convert_to_numpy(metric(masks[..., None], probabilities[..., None]))
+        keras.ops.convert_to_numpy(metric(masks[..., None].astype("float32"), probabilities[..., None]))
         for metric in (losses.iou, losses.dice_coef)
     )
+    metrics = pd.DataFrame(
+        {
+            "date": names,
+            "iou": ious,
+            "dice_coef": dices,
+            "boundary_f1": [scores.boundary_f1(m, p) for m, p in zip(masks, predicted)],
+            "intersection_px": (masks & predicted).sum(axis=(1, 2)),
+            "target_px": masks.sum(axis=(1, 2)),
+            "predicted_px": predicted.sum(axis=(1, 2)),
+        }
+    )
+    summary = scores.summarize(metrics)
 
     output_dir = args.output_dir or args.model.parent / f"{args.split}_{data.target_name(args)}"
     output_dir.mkdir(parents=True, exist_ok=True)
-    plotted = range(len(samples)) if not args.figures else np.linspace(0, len(samples) - 1, args.figures).round().astype(int)
-    rows = []
-    for i, ((date, _, _), image, mask, probability, iou, dice) in enumerate(zip(samples, images, masks, probabilities, ious, dices)):
-        rows.append(
-            {
-                "date": date,
-                "iou": iou,
-                "dice_coef": dice,
-                "target_fraction": mask.mean(),
-                "predicted_fraction": (probability > 0.5).mean(),
-            }
-        )
-        if i in plotted:
-            plot(output_dir / f"{date}.png", f"{date}   IoU {iou:.2f}", image, mask, probability)
-
-    metrics = pd.DataFrame(rows)
     metrics.to_csv(output_dir / "metrics.csv", index=False, float_format="%.4f")
+    (output_dir / "scores.json").write_text(json.dumps(summary, indent=2, default=float))
+    np.savez_compressed(output_dir / "predictions.npz", names=names, probabilities=probabilities.astype(np.float16))
+    plotted = range(len(names)) if not args.figures else np.linspace(0, len(names) - 1, args.figures).round().astype(int)
+    for i in plotted:
+        title = f"{names[i]}   IoU {ious[i]:.2f}   boundary F1 {metrics.boundary_f1[i]:.2f}"
+        plot(output_dir / f"{names[i]}.png", title, images[i], masks[i], probabilities[i])
+
     print(metrics.to_string(index=False, float_format="%.3f"))
-    print(f"Mean IoU {metrics.iou.mean():.3f}, mean Dice coefficient {metrics.dice_coef.mean():.3f} over {len(metrics)} images")
-    print(f"Figures and metrics.csv: {output_dir}")
+    print(f"{len(metrics)} images. {scores.format_scores(summary)}")
+    print(f"Figures, metrics.csv, scores.json and predictions.npz: {output_dir}")
 
 
 if __name__ == "__main__":
