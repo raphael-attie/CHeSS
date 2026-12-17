@@ -1,4 +1,4 @@
-from tensorflow.keras import layers, Model
+from keras import Model, layers
 
 
 def conv_block(inputs, n_filters, ksize=3, kinit='HeNormal', activation=True, batch_norm=True):
@@ -54,7 +54,8 @@ def expanding_miniblock(inputs, skip_connection,
     # Start with upsampling to double the size of the image
     # Upsampling kernel_size fixed at 2, different from the user-set kernel sizes, due to size requirements
     if transpose_conv:
-        up = layers.Conv2DTranspose(n_filters, kernel_size=2, strides=(2, 2), padding='same')(inputs)
+        up = layers.Conv2DTranspose(n_filters, kernel_size=2, strides=(2, 2), padding='same',
+                                    kernel_initializer=kinit)(inputs)
     else:
         up = layers.UpSampling2D((2, 2), interpolation="bilinear")(inputs)
         up = layers.Conv2D(n_filters, kernel_size=2, padding='same', kernel_initializer=kinit)(up)
@@ -73,10 +74,10 @@ def expanding_miniblock(inputs, skip_connection,
     return conv
 
 
-def unet_model(input_shape, n_classes, filters, compiler_dict,
-               ksize=3, batch_norm=True, max_pools=(True, True, True, True, False),
+def unet_model(input_shape, n_classes, filters,
+               ksize=3, batch_norm=True, max_pools=None,
                kinit='HeNormal', res_block=False, transpose_conv=False, final_activation='sigmoid',
-               dropout=(0, 0, 0, 0, 0)):
+               dropout=None):
 
     """
     Creates the U-Net model made of:
@@ -84,19 +85,27 @@ def unet_model(input_shape, n_classes, filters, compiler_dict,
     (2) expanding branch: stack of expanding, upsampling mini blocks
     (3) A convolution that brings back the number of filters to the number of classes
 
-    :param input_shape: tuple of dimensions for the input batch of images e.g. (32, 256, 256, 3)
+    The model is returned uncompiled: the loss, optimizer and metrics belong to the training script.
+
+    :param input_shape: shape of one input image, without the batch dimension, e.g. (512, 512, 1).
+                        The height and width must be divisible by 2 for each max pooling.
     :param n_classes: number of classes. Set it to 1 for binary classification.
     :param filters: Tuple of number of filters, the last element represents the brige of the U-Net.
-    :param compiler_dict: dictionary of parameters for the model compiler
     :param ksize: kernel sizes for the convolution
     :param batch_norm: toggle batch normalization
     :param max_pools: tuple of True/False to enable/disable max pooling in encoder block. You must have as many
-                        elements as in the layer_filters.
+                        elements as in the layer_filters. Default: all but the last one, the bridge.
     :param kinit: kernel initializer
     :param res_block: toggle the use of a ResNet block
     :param transpose_conv: determines whether you upsample with transpose convolution or with UpSampling2D + convolution
     :param final_activation: output layer activation function
+    :param dropout: tuple of dropout rates, one per mini block of the encoder. Default: no dropout.
     """
+
+    if max_pools is None:
+        max_pools = [True] * (len(filters) - 1) + [False]
+    if dropout is None:
+        dropout = [0] * len(filters)
 
     inputs = layers.Input(shape=input_shape)
 
@@ -114,7 +123,7 @@ def unet_model(input_shape, n_classes, filters, compiler_dict,
     skips = reversed(skips[:-1])
     # Nb of filters for the decoder branch. Derived from those in the encoder branch
     up_filters = reversed(filters[:-1])
-    for i, (nf, skip) in enumerate(zip(up_filters, skips)):
+    for nf, skip in zip(up_filters, skips):
         x = expanding_miniblock(x, skip, n_filters=nf, ksize=ksize, kinit=kinit, batch_norm=batch_norm,
                                 transpose_conv=transpose_conv, res_block=res_block)
 
@@ -125,10 +134,4 @@ def unet_model(input_shape, n_classes, filters, compiler_dict,
     # complete the model with a 1x1 conv layer with the number of filters equal to the number of classes
     x = layers.Conv2D(n_classes, 1, activation=final_activation, padding='same')(x)
 
-    # Define the model
-    model = Model(inputs=inputs, outputs=x)
-
-    # compiler
-    model.compile(**compiler_dict)
-
-    return model
+    return Model(inputs=inputs, outputs=x)
