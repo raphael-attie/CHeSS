@@ -10,7 +10,9 @@ For every mask, this script downloads from the public HelioCloud bucket the
 of the exposure the mask was made from: the same product as the inputs of the
 STRIDE CH_Datasets (``download_sdo_fits.py``, ``README_CH_Datasets.md``), so a
 model sees the same kind of input whatever its targets. The images go to
-``Orig_Res_ACWE/AIA_193_lev2`` under their original names.
+``Orig_Res_ACWE/AIA_193_lev2`` under their original names. The level 2 series
+keeps the exposure taken 12 s before the one of each mask: the Sun rotates by
+0.03 arcsec at most in between, so a mask is used at the time of its image.
 
 ``Orig_Res_ACWE/index.csv`` gets one row per mask: its set, the paths and times
 of the mask and of its image, and the time between the two.

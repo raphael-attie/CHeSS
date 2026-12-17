@@ -99,7 +99,7 @@ def stride_dataset(dataset_dir, split, target):
 
 
 def regrid_mask(mask, header, to_header, to_shape):
-    """Resample a mask onto the pixel grid of another image of the same exposure.
+    """Resample a mask onto the pixel grid of another image taken at the same time.
 
     Both images are north up, in the tangent projection around disk centre and seen from the
     same place, so the pixel coordinates of one are those of the other scaled and shifted
@@ -123,9 +123,10 @@ def acwe_dataset(acwe_dir, split):
     """Samples of one split of the ACWE masks, and the function that reads one.
 
     A mask is on the grid of the AIA level 1.5 image it was made from (4096 x 4096 pixels of
-    0.6 arcsec), whose header it comes with. Its input is the level 2 image of the same
-    exposure (5000 x 5000 pixels of 0.5 arcsec, make_acwe_dataset.py): the mask is put on that
-    grid, and nothing has to be shifted in time.
+    0.6 arcsec), whose header it comes with. Its input is the level 2 image closest in time
+    (5000 x 5000 pixels of 0.5 arcsec, make_acwe_dataset.py), and the mask is put on that grid.
+    That image is the exposure taken 12 s earlier, in which the Sun rotates by 0.03 arcsec at
+    most: nothing is shifted in time.
 
     :param acwe_dir: directory holding index.csv, written by make_acwe_dataset.py
     :param split: "train", "validation" or "test"
