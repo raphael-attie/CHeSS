@@ -1,0 +1,279 @@
+"""Figures comparing the runs of UNet/run_comparison.sh.
+
+Each run of the directory is one architecture (U-Net or Res-UNet) trained on
+one set of targets with one seed, and evaluated on its test set by
+UNet.predict. The figures go to <runs>/figures:
+
+    architectures_<targets>.png   U-Net against Res-UNet on one set of targets
+    targets_<architecture>.png    union against pruned SPoCA targets for one architecture
+    acwe_vs_stride.png            the ACWE masks against the two STRIDE sets
+    segmentations/                test images with the target and the predictions of the
+                                  two architectures side by side (first seed)
+
+and two tables: scores.csv, the test scores of every run, and summary.csv,
+their mean and standard deviation over the seeds.
+
+A figure of scores shows every seed as a dot and their mean as a bar. A point
+of a scatter plot is one test image, its IoU averaged over the seeds.
+
+Usage, from the repository root:
+    python -m UNet.compare [runs/comparison]
+"""
+
+import argparse
+import json
+from pathlib import Path
+
+import matplotlib
+import numpy as np
+import pandas as pd
+
+from UNet import data, scores
+from UNet.predict import draw
+
+matplotlib.use("Agg")
+import matplotlib.pyplot as plt  # noqa: E402
+
+# Label and colour of each architecture (by its residual blocks) and of each set of targets.
+# The two ACWE sets differ by their number of training images: same colour, the subset hollow.
+ARCHITECTURES = {False: ("U-Net", "#257de0"), True: ("Res-UNet", "#f47230")}
+TARGETS = {
+    "union_c0.8": ("Union (STRIDE or SPoCA)", "#00b894"),
+    "spoca_pruned_c0.8": ("Pruned SPoCA", "#6a4ce2"),
+    "acwe112": ("ACWE, 112 images", "#ec4647"),
+    "acwe": ("ACWE, all images", "#ec4647"),
+}
+HOLLOW = {"acwe112"}
+SCORES = ("mean_iou", "pooled_iou", "mean_dice", "pooled_dice", "mean_boundary_f1")
+INK, MUTED, GRID = "#191919", "#666666", "#e6e6e6"
+
+plt.rcParams.update(
+    {
+        "font.size": 10,
+        "text.color": INK,
+        "axes.labelcolor": INK,
+        "axes.edgecolor": MUTED,
+        "xtick.color": MUTED,
+        "ytick.color": MUTED,
+        "axes.spines.top": False,
+        "axes.spines.right": False,
+        "axes.grid": True,
+        "grid.color": GRID,
+        "grid.linewidth": 0.6,
+        "axes.axisbelow": True,
+        "legend.frameon": False,
+    }
+)
+
+
+def load_runs(runs_dir):
+    """The evaluated runs of a directory, one dictionary each."""
+    runs = []
+    for config_path in sorted(runs_dir.glob("*/config.json")):
+        test_dirs = list(config_path.parent.glob("test_*"))
+        if not test_dirs or not (test_dirs[0] / "scores.json").exists():
+            continue
+        config = json.loads(config_path.read_text())
+        targets = "acwe" if config["target"] == "acwe" else f"{config['target']}_c{config['confidence']:g}"
+        runs.append(
+            {
+                "targets": targets + (str(config["train_samples"]) if config["train_samples"] else ""),
+                "res_block": config["res_block"],
+                "seed": config["seed"],
+                "config": config,
+                "steps_per_epoch": int(np.ceil(config["train_images"] / config["batch_size"])),
+                "history": pd.read_csv(config_path.parent / "history.csv"),
+                "metrics": pd.read_csv(test_dirs[0] / "metrics.csv", dtype={"date": str}),
+                "scores": json.loads((test_dirs[0] / "scores.json").read_text()),
+                "test_dir": test_dirs[0],
+            }
+        )
+    return runs
+
+
+def select(runs, targets, res_block):
+    return [run for run in runs if run["targets"] == targets and run["res_block"] == res_block]
+
+
+def group(runs, targets, res_block, by):
+    """A group of runs to draw as one series: label and colour of its architecture or targets."""
+    label, colour = ARCHITECTURES[res_block] if by == "architecture" else TARGETS[targets]
+    return {"label": label, "colour": colour, "hollow": targets in HOLLOW, "runs": select(runs, targets, res_block)}
+
+
+def image_iou(group):
+    """IoU of each test image, averaged over the seeds of a group."""
+    return pd.concat([run["metrics"].set_index("date").iou for run in group["runs"]], axis=1).mean(axis=1)
+
+
+def plot_scores(ax, groups, label_values=True):
+    """Test scores: a dot per seed and a bar at their mean, the groups side by side."""
+    width = 0.8 / len(groups)
+    for g, grp in enumerate(groups):
+        values = np.array([[run["scores"][name] for name in SCORES] for run in grp["runs"]])
+        x = np.arange(len(SCORES)) + (g - (len(groups) - 1) / 2) * width
+        face = "none" if grp["hollow"] else grp["colour"]
+        ax.bar(x, values.mean(axis=0), width * 0.82, color=face, edgecolor=grp["colour"], alpha=0.35, linewidth=1)
+        for row in values:
+            ax.plot(x, row, "o", ms=4.5, mfc=face, mec=grp["colour"], mew=1.2)
+        ax.plot([], [], "o", ms=6, mfc=face, mec=grp["colour"], mew=1.2, label=grp["label"])
+        if label_values:
+            for xi, column in zip(x, values.T):
+                ax.annotate(f"{column.mean():.2f}", (xi, column.max()), (0, 5), textcoords="offset points", ha="center", fontsize=9)
+    ax.set_xticks(np.arange(len(SCORES)), [scores.SCORE_LABELS[name].replace(", ", "\n") for name in SCORES])
+    ax.set(ylim=(0, 1), ylabel="Score on the test set")
+    ax.grid(axis="x", visible=False)
+    ax.legend(loc="upper left", ncols=2)
+
+
+def plot_validation(ax, groups, steps=False):
+    """Validation IoU during training: mean over the seeds, and their range as a band."""
+    for grp in groups:
+        if not grp["runs"]:
+            continue
+        curves = np.array([run["history"].val_iou for run in grp["runs"]])
+        x = np.arange(1, curves.shape[1] + 1) * (grp["runs"][0]["steps_per_epoch"] if steps else 1)
+        ax.fill_between(x, curves.min(axis=0), curves.max(axis=0), color=grp["colour"], alpha=0.18, linewidth=0)
+        ax.plot(x, curves.mean(axis=0), color=grp["colour"], lw=1.8, ls="--" if grp["hollow"] else "-", label=grp["label"])
+    ax.set(ylim=(0, 1), xlabel="Training steps (batches of 8 images)" if steps else "Epoch", ylabel="IoU on the validation set")
+    ax.legend(loc="lower right")
+
+
+def plot_pairs(ax, first, second):
+    """IoU of each test image for two groups evaluated on the same images."""
+    x, y = image_iou(first), image_iou(second)
+    ax.plot([0, 1], [0, 1], color=MUTED, lw=0.8)
+    ax.plot(x, y, "o", ms=6, mfc=MUTED, mec="white", mew=1, alpha=0.9)
+    ax.set(xlim=(0, 1), ylim=(0, 1), aspect="equal", xlabel=f"IoU of a test image, {first['label']}", ylabel=f"IoU of a test image, {second['label']}")
+    ax.text(0.03, 0.97, f"{second['label']} higher: {(y > x).sum()} of {len(x)} images", transform=ax.transAxes, va="top", color=MUTED)
+
+
+def plot_distributions(ax, groups):
+    """IoU of the test images of each group: every image, and the quartiles as a box."""
+    rng = np.random.default_rng(0)
+    for g, grp in enumerate(groups):
+        if not grp["runs"]:
+            continue
+        values = image_iou(grp).to_numpy()
+        ax.plot(g + rng.uniform(-0.28, 0.28, len(values)), values, "o", ms=2.5, color=grp["colour"], alpha=0.35, mew=0)
+        ax.boxplot(values, positions=[g], widths=0.62, showfliers=False, medianprops={"color": INK, "lw": 1.4}, boxprops={"color": MUTED}, whiskerprops={"color": MUTED}, capprops={"color": MUTED})
+        ax.annotate(f"{len(values)} images", (g, 1.0), (0, 2), textcoords="offset points", ha="center", color=MUTED, fontsize=9)
+    ax.set_xticks(range(len(groups)), [grp["label"].replace(" (", "\n(").replace(", ", "\n") for grp in groups])
+    ax.set(ylim=(0, 1.06), ylabel="IoU of a test image")
+    ax.grid(axis="x", visible=False)
+
+
+def figure_of_two(first, second, title, path):
+    """Two groups evaluated on the same test images: scores, validation curves, image by image."""
+    fig, axes = plt.subplots(1, 3, figsize=(17, 5.4), constrained_layout=True, width_ratios=(1.25, 1, 0.9))
+    plot_scores(axes[0], [first, second])
+    plot_validation(axes[1], [first, second])
+    plot_pairs(axes[2], first, second)
+    seeds = sorted(run["seed"] for run in first["runs"])
+    fig.suptitle(f"{title}   ({len(seeds)} seed{'s' * (len(seeds) > 1)} each)", fontsize=13, x=0.01, ha="left")
+    fig.savefig(path, dpi=150)
+    plt.close(fig)
+
+
+def figure_of_targets(runs, path):
+    """All the sets of targets, one row per architecture: scores, validation curves, images."""
+    fig, axes = plt.subplots(2, 3, figsize=(17, 10.5), constrained_layout=True, width_ratios=(1.4, 1, 0.9))
+    for row, (res_block, (name, _)) in zip(axes, ARCHITECTURES.items()):
+        groups = [group(runs, targets, res_block, "targets") for targets in TARGETS]
+        groups = [grp for grp in groups if grp["runs"]]
+        plot_scores(row[0], groups, label_values=False)
+        plot_validation(row[1], groups, steps=True)
+        plot_distributions(row[2], groups)
+        row[0].set_title(name, loc="left", fontweight="bold")
+    fig.suptitle("ACWE masks against the STRIDE sets of targets, each model on its own test set", fontsize=13, x=0.01, ha="left")
+    fig.savefig(path, dpi=150)
+    plt.close(fig)
+
+
+def test_images(run):
+    """Names, images and masks of the test set of a run, at its training size."""
+    config = run["config"]
+    args = argparse.Namespace(
+        **{key: config[key] for key in ("target", "confidence")},
+        **{key: config[key] and Path(config[key]) for key in ("stride_dir", "acwe_dir", "cache_dir")},
+    )
+    samples, dataset = data.split_dataset(args, "test", config["size"], batch_size=4)
+    images, masks = (np.concatenate(batches)[..., 0] for batches in zip(*dataset.as_numpy_iterator()))
+    return [name for name, _, _ in samples], images, masks
+
+
+def figures_of_segmentations(runs, rows, output_dir, n_images=None):
+    """One figure per test image: a row per set of targets, a column per architecture.
+
+    The sets of targets of the rows share their test images. The runs are those of the
+    first seed.
+
+    :param rows: names of the sets of targets, as in TARGETS
+    :param n_images: draw that many images only, evenly spread in time. Default: all.
+    """
+    panels = {}  # (row, column) -> names, images, masks, probabilities, metrics
+    for targets in rows:
+        for res_block in ARCHITECTURES:
+            run = min(select(runs, targets, res_block), key=lambda run: run["seed"], default=None)
+            if run is None:
+                return
+            names, images, masks = test_images(run)
+            predictions = np.load(run["test_dir"] / "predictions.npz")
+            assert list(predictions["names"]) == names
+            panels[targets, res_block] = images, masks, predictions["probabilities"], run["metrics"]
+    output_dir.mkdir(parents=True, exist_ok=True)
+    chosen = range(len(names)) if not n_images else np.linspace(0, len(names) - 1, n_images).round().astype(int)
+    for i in chosen:
+        fig, axes = plt.subplots(len(rows), 2, figsize=(11, 5.6 * len(rows)), constrained_layout=True, squeeze=False)
+        for row, targets in zip(axes, rows):
+            for ax, res_block in zip(row, ARCHITECTURES):
+                images, masks, probabilities, metrics = panels[targets, res_block]
+                draw(ax, images[i], masks[i], probabilities[i].astype(np.float32))
+                ax.set_title(
+                    f"{TARGETS[targets][0]}, {ARCHITECTURES[res_block][0]}\n"
+                    f"IoU {metrics.iou[i]:.2f}   boundary F1 {metrics.boundary_f1[i]:.2f}",
+                    fontsize=11,
+                )
+        fig.suptitle(f"{names[i]}   target in cyan, prediction in red", fontsize=13)
+        fig.savefig(output_dir / f"{names[i]}.png", dpi=110)
+        plt.close(fig)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("runs_dir", type=Path, nargs="?", default=Path("runs/comparison"))
+    parser.add_argument("--no-segmentations", action="store_true", help="skip the figures of the test images")
+    args = parser.parse_args()
+
+    runs = load_runs(args.runs_dir)
+    figures = args.runs_dir / "figures"
+    figures.mkdir(exist_ok=True)
+
+    table = pd.DataFrame(
+        [{"targets": run["targets"], "architecture": ARCHITECTURES[run["res_block"]][0], "seed": run["seed"], **run["scores"]} for run in runs]
+    )
+    table.to_csv(figures / "scores.csv", index=False, float_format="%.4f")
+    summary = table.drop(columns="seed").groupby(["targets", "architecture", "images"]).agg(["mean", "std"])
+    summary.insert(0, ("seeds", ""), table.groupby(["targets", "architecture", "images"]).size())
+    summary.to_csv(figures / "summary.csv", float_format="%.4f")
+    print(summary.round(3).to_string())
+
+    for targets, (label, _) in TARGETS.items():
+        first, second = (group(runs, targets, res_block, "architecture") for res_block in ARCHITECTURES)
+        if first["runs"] and second["runs"]:
+            figure_of_two(first, second, f"U-Net against Res-UNet on the targets: {label}", figures / f"architectures_{targets}.png")
+    for res_block, (name, _) in ARCHITECTURES.items():
+        first, second = (group(runs, targets, res_block, "targets") for targets in ("union_c0.8", "spoca_pruned_c0.8"))
+        if first["runs"] and second["runs"]:
+            figure_of_two(first, second, f"Union against pruned SPoCA targets, {name}", figures / f"targets_{name.replace('-', '')}.png")
+    if any(run["targets"].startswith("acwe") for run in runs):
+        figure_of_targets(runs, figures / "acwe_vs_stride.png")
+
+    if not args.no_segmentations:
+        figures_of_segmentations(runs, ("union_c0.8", "spoca_pruned_c0.8"), figures / "segmentations" / "stride")
+        figures_of_segmentations(runs, ("acwe", "acwe112"), figures / "segmentations" / "acwe", n_images=24)
+    print(f"Figures and tables: {figures}")
+
+
+if __name__ == "__main__":
+    main()

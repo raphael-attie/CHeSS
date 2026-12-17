@@ -38,17 +38,23 @@ import matplotlib.pyplot as plt  # noqa: E402
 from matplotlib.colors import LogNorm  # noqa: E402
 
 
+def draw(ax, image, mask, probability):
+    """AIA 193 image with the outlines of the target (cyan) and of the prediction (red)."""
+    ax.imshow(image, origin="lower", cmap="sdoaia193", norm=LogNorm(0.01, 1, clip=True))
+    ax.contour(probability, [0.5], colors="red", linewidths=1)
+    ax.contour(mask, [0.5], colors="cyan", linewidths=1)
+    ax.set_axis_off()
+
+
 def plot(path, title, image, mask, probability):
     fig, axes = plt.subplots(1, 2, figsize=(14, 7), constrained_layout=True)
-    axes[0].imshow(image, origin="lower", cmap="sdoaia193", norm=LogNorm(0.01, 1, clip=True))
-    axes[0].contour(probability, [0.5], colors="red", linewidths=1)
+    draw(axes[0], image, mask, probability)
     axes[0].set_title("AIA 193 with the target (cyan) and the prediction (red)")
     shown = axes[1].imshow(probability, origin="lower", cmap="gray", vmin=0, vmax=1)
+    axes[1].contour(mask, [0.5], colors="cyan", linewidths=1)
+    axes[1].set_axis_off()
     axes[1].set_title("Predicted probability of coronal hole, and the target (cyan)")
     fig.colorbar(shown, ax=axes[1], shrink=0.8)
-    for ax in axes:
-        ax.contour(mask, [0.5], colors="cyan", linewidths=1)
-        ax.set_axis_off()
     fig.suptitle(title)
     fig.savefig(path, dpi=100)
     plt.close(fig)
