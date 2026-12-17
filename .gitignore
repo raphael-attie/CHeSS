@@ -11,6 +11,7 @@ people_segmentation/
 checkpoints/
 trainedUNet_resNet_0/
 trainedUNet_resNet_1/
+runs/
 
 
 # Python virtual environment (managed by uv)
