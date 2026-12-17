@@ -1,6 +1,6 @@
 """Download the SDO inputs of the STRIDE-CH datasets from HelioCloud.
 
-For every ensemble map listed in ``CH_Datasets/index.csv`` (see
+For every ensemble map listed in ``CH_Datasets/confidence_<c>/index.csv`` (see
 ``make_stride_datasets.py``), this script finds in the public HelioCloud bucket
 (``s3://gov-nasa-hdrl-data1/sdac/sdo/``, anonymous access) the good-quality
 (QUALITY = 0) images closest in time to the middle of the SOLIS scan the map was
@@ -14,14 +14,14 @@ centred. ``CH_Datasets/README.md`` describes them.
 
 The FITS files are stored once in ``STRIDE-Data/AIA_193_lev2`` and
 ``STRIDE-Data/HMI_M_lev2`` under their original names, and linked from
-``CH_Datasets/<split>/input``, next to ``CH_Datasets/<split>/target``. A map and
+``CH_Datasets/confidence_<c>/<split>/input``, next to ``CH_Datasets/confidence_<c>/<split>/target``. A map and
 the links to its inputs share the same file name prefix (the SOLIS observation
 time). ``index.csv`` gets the path and time of each image.
 
 Files already downloaded are kept, so the script can be rerun after
 ``make_stride_datasets.py`` to restore the links and the index columns.
 
-Usage: uv run python download_sdo_fits.py [--stride-dir PATH]
+Usage: uv run python download_sdo_fits.py [--stride-dir PATH] [--confidence C]
 """
 
 import argparse
@@ -36,7 +36,7 @@ import pandas as pd
 from astropy.io import fits
 from astropy.time import Time
 
-from make_stride_datasets import DATASET_DIR_NAME, DEFAULT_STRIDE_DIR
+from make_stride_datasets import add_dataset_arguments, selection_dir
 
 BUCKET = "gov-nasa-hdrl-data1"
 BUCKET_URL = f"https://{BUCKET}.s3.amazonaws.com"
@@ -101,11 +101,11 @@ def get_file(product, mid_time, cache_dir):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("--stride-dir", type=Path, default=DEFAULT_STRIDE_DIR)
+    add_dataset_arguments(parser)
     args = parser.parse_args()
 
     stride_dir = args.stride_dir.expanduser()
-    dataset_dir = stride_dir / DATASET_DIR_NAME
+    dataset_dir = selection_dir(args)
     index = pd.read_csv(dataset_dir / "index.csv")
     stems = index["filename"].str.replace("_ensemble_map.fits", "")
     mid_times = [scan_mid_time(dataset_dir / path) for path in index["target_path"]]

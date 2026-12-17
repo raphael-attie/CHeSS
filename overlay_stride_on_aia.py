@@ -13,8 +13,7 @@ For a sample of maps of one set, spread over the whole period, this script:
      observer position, date, plate scale and orientation found in both headers,
      and rotating the solar surface differentially over the time offset,
   2. plots the AIA image with the CH contours, the regions at or above the
-     confidence threshold of the datasets (CONFIDENCE_THRESHOLD of
-     make_stride_datasets.py) being distinguished from the less certain ones,
+     confidence threshold of the selection (--confidence) being distinguished from the less certain ones,
   3. plots the same contours on the two original STRIDE inputs: the SOLIS He I
      1083 nm image (same pixel grid as the CH map, no reprojection) and the
      SOLIS 630.15 nm magnetogram of the same day, usually taken a few hours
@@ -23,7 +22,7 @@ For a sample of maps of one set, spread over the whole period, this script:
      AIA 193 image within about two hours (mask of ``download_spoca_hek.py``,
      on the AIA pixel grid, reprojected like the CH map on the SOLIS images).
 
-Usage: uv run python overlay_stride_on_aia.py [--stride-dir PATH]
+Usage: uv run python overlay_stride_on_aia.py [--stride-dir PATH] [--confidence C]
            [--split train|validation|test] [-n 12] [--figures-dir PATH]
 """
 
@@ -45,7 +44,7 @@ from matplotlib.colors import LogNorm
 from matplotlib.lines import Line2D
 from sunpy.coordinates import get_earth, propagate_with_solar_surface
 
-from make_stride_datasets import CONFIDENCE_THRESHOLD, DATASET_DIR_NAME, DEFAULT_STRIDE_DIR
+from make_stride_datasets import add_dataset_arguments, selection_dir
 
 HIGH_COLOR, LOW_COLOR, SPOCA_COLOR = "cyan", "magenta", "yellow"
 
@@ -94,16 +93,16 @@ def reproject_ch_map(ch_map, target_map):
     return out.data
 
 
-def add_contours(ax, confidence, spoca_mask):
-    high = confidence >= CONFIDENCE_THRESHOLD
+def add_contours(ax, confidence, spoca_mask, threshold):
+    high = confidence >= threshold
     low = (confidence > 0) & ~high
     ax.contour(spoca_mask > 0, levels=[0.5], colors=SPOCA_COLOR, linewidths=1.2)
     ax.contour(low, levels=[0.5], colors=LOW_COLOR, linewidths=1.2)
     ax.contour(high, levels=[0.5], colors=HIGH_COLOR, linewidths=1.2)
     ax.legend(
         handles=[
-            Line2D([], [], color=HIGH_COLOR, label=f"STRIDE CH confidence ≥ {CONFIDENCE_THRESHOLD}"),
-            Line2D([], [], color=LOW_COLOR, label=f"STRIDE CH confidence < {CONFIDENCE_THRESHOLD}"),
+            Line2D([], [], color=HIGH_COLOR, label=f"STRIDE CH confidence ≥ {threshold:g}"),
+            Line2D([], [], color=LOW_COLOR, label=f"STRIDE CH confidence < {threshold:g}"),
             Line2D([], [], color=SPOCA_COLOR, label="SPoCA CH (HEK)"),
         ],
         loc="lower right",
@@ -114,7 +113,7 @@ def offset(map_, ch_map):
     return f"Δt = {(map_.date - ch_map.date).to_value(u.s):+.0f} s"
 
 
-def plot_overlay(ch_map, aia_map, he_map, mag_map, spoca_map, png_path):
+def plot_overlay(ch_map, aia_map, he_map, mag_map, spoca_map, threshold, png_path):
     def date(m):
         return m.date.strftime("%Y-%m-%d %H:%M:%S")
 
@@ -123,7 +122,7 @@ def plot_overlay(ch_map, aia_map, he_map, mag_map, spoca_map, png_path):
     ax = fig.add_subplot(1, 3, 1, projection=aia_map)
     rate_map = aia_map / aia_map.exposure_time
     rate_map.plot(axes=ax, cmap="sdoaia193", norm=LogNorm(20, 5000, clip=True))  # DN/s
-    add_contours(ax, reproject_ch_map(ch_map, aia_map), spoca_map.data)
+    add_contours(ax, reproject_ch_map(ch_map, aia_map), spoca_map.data, threshold)
     ax.set_title(
         f"STRIDE-CH reprojected to AIA 193 level 2 {date(aia_map)}, {offset(aia_map, ch_map)}"
     )
@@ -131,12 +130,12 @@ def plot_overlay(ch_map, aia_map, he_map, mag_map, spoca_map, png_path):
     # Display ranges of the STRIDE report: +/- 100 mA (He I), +/- 50 G (magnetogram).
     ax = fig.add_subplot(1, 3, 2, projection=he_map)
     he_map.plot(axes=ax, cmap="gray", norm=plt.Normalize(-100, 100))
-    add_contours(ax, ch_map.data, reproject_ch_map(spoca_map, he_map))
+    add_contours(ax, ch_map.data, reproject_ch_map(spoca_map, he_map), threshold)
     ax.set_title(f"STRIDE-CH on its SOLIS He I 1083 nm input, mid-scan {date(he_map)}")
 
     ax = fig.add_subplot(1, 3, 3, projection=mag_map)
     mag_map.plot(axes=ax, cmap="gray", norm=plt.Normalize(-50, 50))
-    add_contours(ax, reproject_ch_map(ch_map, mag_map), reproject_ch_map(spoca_map, mag_map))
+    add_contours(ax, reproject_ch_map(ch_map, mag_map), reproject_ch_map(spoca_map, mag_map), threshold)
     ax.set_title(
         f"STRIDE-CH reprojected to SOLIS magnetogram {date(mag_map)}, {offset(mag_map, ch_map)}"
     )
@@ -149,13 +148,13 @@ def plot_overlay(ch_map, aia_map, he_map, mag_map, spoca_map, png_path):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("--stride-dir", type=Path, default=DEFAULT_STRIDE_DIR)
+    add_dataset_arguments(parser)
     parser.add_argument("--split", default="train", choices=["train", "validation", "test"])
     parser.add_argument("-n", type=int, default=12, help="number of maps to plot, 0 for the whole set")
-    parser.add_argument("--figures-dir", type=Path, help="default: CH_Datasets/figures")
+    parser.add_argument("--figures-dir", type=Path, help="default: CH_Datasets/confidence_<c>/figures")
     args = parser.parse_args()
 
-    dataset_dir = args.stride_dir / DATASET_DIR_NAME
+    dataset_dir = selection_dir(args)
     figures_dir = args.figures_dir or dataset_dir / "figures"
     figures_dir.mkdir(exist_ok=True)
 
@@ -176,7 +175,7 @@ def main():
         # The SPoCA mask is on the pixel grid of the AIA image, at its date.
         spoca_map = sunpy.map.Map(fits.getdata(dataset_dir / row.spoca_mask_path, 1), aia_map.meta)
         png_path = figures_dir / f"{stem}_CH_on_AIA_193.png"
-        offsets = plot_overlay(ch_map, aia_map, he_map, mag_map, spoca_map, png_path)
+        offsets = plot_overlay(ch_map, aia_map, he_map, mag_map, spoca_map, args.confidence, png_path)
         print(f"{png_path.name}: AIA {offsets[0]}, magnetogram {offsets[1]}")
 
 

@@ -3,15 +3,15 @@
 SPoCA (Verbeeck et al. 2014) segments coronal holes (CH) on AIA 193 A images
 every 4 hours and reports them to the Heliophysics Event Knowledgebase (HEK)
 as boundary polygons (``hpc_boundcc``, helioprojective arcsec seen from Earth).
-For every map listed in ``CH_Datasets/index.csv`` this script:
+For every map listed in ``CH_Datasets/confidence_<c>/index.csv`` this script:
 
   1. queries the HEK with sunpy for the SPoCA CH events around the time of the
      AIA 193 input and keeps the SPoCA run closest to it,
   2. saves the raw HEK records of that run in
-     ``CH_Datasets/<split>/spoca/<date>_SPoCA_events.json``,
+     ``CH_Datasets/confidence_<c>/<split>/spoca/<date>_SPoCA_events.json``,
   3. rotates the polygons differentially to the time of the AIA image, fills
      them on its pixel grid and saves the binary mask, with the WCS of the AIA
-     image, in ``CH_Datasets/<split>/spoca/<date>_SPoCA_mask.fits``,
+     image, in ``CH_Datasets/confidence_<c>/<split>/spoca/<date>_SPoCA_mask.fits``,
   4. adds the paths, the time of the run and the number of regions to
      ``index.csv`` (run it after ``download_sdo_fits.py``).
 
@@ -21,7 +21,7 @@ with the AIA image taken at event_endtime, and frm_daterun follows it by about
 20 minutes. sunpy dates the polygons at event_starttime, which would shift them
 by 4 hours of solar rotation, so they are re-dated here.
 
-Usage: uv run python download_spoca_hek.py [--stride-dir PATH]
+Usage: uv run python download_spoca_hek.py [--stride-dir PATH] [--confidence C]
 """
 
 import argparse
@@ -41,7 +41,7 @@ from sunpy.coordinates import Helioprojective, propagate_with_solar_surface
 from sunpy.net import Fido
 from sunpy.net import attrs as a
 
-from make_stride_datasets import DATASET_DIR_NAME, DEFAULT_STRIDE_DIR
+from make_stride_datasets import add_dataset_arguments, selection_dir
 
 # A run further than this from the AIA image is not used (runs are 4 h apart).
 MAX_OFFSET = 6 * u.hour
@@ -117,10 +117,10 @@ def process(dataset_dir, row):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("--stride-dir", type=Path, default=DEFAULT_STRIDE_DIR)
+    add_dataset_arguments(parser)
     args = parser.parse_args()
 
-    dataset_dir = args.stride_dir.expanduser() / DATASET_DIR_NAME
+    dataset_dir = selection_dir(args)
     index = pd.read_csv(dataset_dir / "index.csv")
     index = index.drop(columns=[c for c in index.columns if c.startswith("spoca_")])
     with ThreadPoolExecutor(max_workers=4) as pool:

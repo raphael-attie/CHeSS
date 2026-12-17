@@ -12,18 +12,23 @@ are more than MIN_SEPARATION apart: maps closer than that are nearly identical
 and count as consecutive. At least 100 maps remain after thinning for a
 CONFIDENCE_THRESHOLD up to 0.93; 0.9 is used to keep some more.
 
+Several selections can coexist: the one made with ``--confidence C`` lives in
+``CH_Datasets/confidence_<c>/`` (``confidence_0.9``, ``confidence_0.8``, ...),
+with its own ``index.csv``. The other scripts take the same option to work on
+it. The downloaded SDO files are shared by all the selections.
+
 Split. The thinned maps count as independent, so they are dealt out in
 chronological order following SPLIT_PATTERN: of every 7 consecutive selected
 maps, 5 go to training, 1 to validation and 1 to test. Each set therefore
 samples the whole 2010-2015 period evenly.
 
-Layout. Each set has a ``target`` directory of relative symlinks to the selected
+Layout. In ``CH_Datasets/confidence_<c>/``, each set has a ``target`` directory of relative symlinks to the selected
 ensemble maps (no data is duplicated) and an ``input`` directory for the
 matching SDO images (AIA 193, HMI magnetogram), filled afterwards by ``download_sdo_fits.py``.
 ``index.csv`` lists the selected maps; running this script rewrites it and
 clears the input links, so run ``download_sdo_fits.py`` again after it.
 
-Usage: uv run python make_stride_datasets.py [--stride-dir PATH]
+Usage: uv run python make_stride_datasets.py [--stride-dir PATH] [--confidence C]
 """
 
 import argparse
@@ -38,13 +43,29 @@ from astropy.io import fits
 DEFAULT_STRIDE_DIR = Path.home() / "data" / "CHESS" / "Jaime_Landeros" / "STRIDE-Data"
 DATASET_DIR_NAME = "CH_Datasets"
 
-CONFIDENCE_THRESHOLD = 0.9  # minimum confidence of every CH region of a map
+CONFIDENCE_THRESHOLD = 0.9  # default minimum confidence of every CH region of a map
 MIN_DISK_FRACTION = 0.005  # CH area / solar disk area
 MIN_SEPARATION = pd.Timedelta(days=2)  # selected maps are further apart than this
 
 # Sets of successive selected maps, repeated over the whole period.
 SPLIT_PATTERN = ("train", "train", "validation", "train", "train", "train", "test")
 SPLITS = ("train", "validation", "test")
+
+
+def add_dataset_arguments(parser):
+    """Options naming one selection, shared by all the scripts working on it."""
+    parser.add_argument("--stride-dir", type=Path, default=DEFAULT_STRIDE_DIR)
+    parser.add_argument(
+        "--confidence",
+        type=float,
+        default=CONFIDENCE_THRESHOLD,
+        help="minimum confidence of every CH region of the selected maps (default: %(default)s)",
+    )
+
+
+def selection_dir(args):
+    """Directory of the selection made with the confidence threshold of args."""
+    return args.stride_dir.expanduser() / DATASET_DIR_NAME / f"confidence_{args.confidence:g}"
 
 
 def map_statistics(path):
@@ -73,8 +94,9 @@ def thin(times):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("--stride-dir", type=Path, default=DEFAULT_STRIDE_DIR)
-    stride_dir = parser.parse_args().stride_dir.expanduser()
+    add_dataset_arguments(parser)
+    args = parser.parse_args()
+    stride_dir = args.stride_dir.expanduser()
 
     fits_dir = stride_dir / "Out" / "FITS"
     paths = sorted(fits_dir.glob("*_ensemble_map.fits"))
@@ -88,13 +110,13 @@ def main():
     stats["date_obs"] = pd.to_datetime(stats["filename"].str[:17], format="%Y_%m_%d__%H_%M")
 
     confident = stats[
-        (stats["min_confidence"] >= CONFIDENCE_THRESHOLD)
+        (stats["min_confidence"] >= args.confidence)
         & (stats["ch_disk_fraction"] >= MIN_DISK_FRACTION)
     ]
     selected = confident[thin(confident["date_obs"])].copy()  # stats is sorted by time
     selected["split"] = np.resize(SPLIT_PATTERN, len(selected))
 
-    dataset_dir = stride_dir / DATASET_DIR_NAME
+    dataset_dir = selection_dir(args)
     for split in SPLITS:
         for kind in ("target", "input"):
             kind_dir = dataset_dir / split / kind

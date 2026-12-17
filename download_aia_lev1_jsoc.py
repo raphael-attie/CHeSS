@@ -25,7 +25,7 @@ refused it (status 4) for lists of records. The only difference is that the
 query returns floating-point keywords rounded to about 6 decimals.
 
 The files go to ``STRIDE-Data/AIA_193_lev1_jsoc`` under the JSOC export names,
-are linked from ``CH_Datasets/<split>/input_lev1/<date>_AIA_193_lev1.fits``, and
+are linked from ``CH_Datasets/confidence_<c>/<split>/input_lev1/<date>_AIA_193_lev1.fits``, and
 ``index.csv`` gets their path and record time.
 
 Usage: uv run python download_aia_lev1_jsoc.py --email you@example.org
@@ -45,7 +45,7 @@ import pandas as pd
 from astropy.io import fits
 from astropy.time import Time
 
-from make_stride_datasets import DATASET_DIR_NAME, DEFAULT_STRIDE_DIR
+from make_stride_datasets import add_dataset_arguments, selection_dir
 
 SERIES = "aia.lev1_euv_12s"
 CACHE_DIR_NAME = "AIA_193_lev1_jsoc"
@@ -112,12 +112,12 @@ def fetch(url, keys, path):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("--stride-dir", type=Path, default=DEFAULT_STRIDE_DIR)
+    add_dataset_arguments(parser)
     parser.add_argument("--email", default=os.environ.get("JSOC_EMAIL"), help="registered at JSOC")
     args = parser.parse_args()
 
     stride_dir = args.stride_dir.expanduser()
-    dataset_dir = stride_dir / DATASET_DIR_NAME
+    dataset_dir = selection_dir(args)
     cache_dir = stride_dir / CACHE_DIR_NAME
     cache_dir.mkdir(exist_ok=True)
     index = pd.read_csv(dataset_dir / "index.csv")
