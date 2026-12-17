@@ -1,0 +1,132 @@
+"""Prune the SPoCA coronal holes that STRIDE does not confirm, as alternative targets.
+
+Filaments are dark in the AIA 193 A images, like coronal holes, and SPoCA,
+which segments those images, can take them for coronal holes. The STRIDE-CH
+maps (He I 1083 nm and magnetograms, SOLIS) are more restrictive and leave
+the filaments out. This script keeps a SPoCA feature only when STRIDE finds a
+coronal hole in it: a feature is a connected area of the SPoCA mask, and it is
+kept when at least MIN_OVERLAP of its pixels belong to the STRIDE map
+(confidence >= CONFIDENCE_THRESHOLD of make_stride_datasets.py). Otherwise the
+whole feature is removed.
+
+The two masks are read from the union maps of ``make_union_targets.py``
+(``CH_Datasets/<split>/target_union/``), where they are already on the pixel
+grid and at the time of the AIA 193 input. For every map listed in
+``CH_Datasets/index.csv`` this script writes
+``CH_Datasets/<split>/target_spoca_pruned/<date>_SPoCA_pruned_map.fits``:
+
+    0  no coronal hole (and everything outside the disk)
+    1  SPoCA feature kept
+    2  SPoCA feature removed
+
+so that ``data == 1`` is the pruned target and ``data > 0`` the SPoCA mask.
+
+``index.csv`` gets the path of each pruned map, the numbers of SPoCA features
+and of removed ones, and the fraction of the SPoCA area that was removed.
+``CH_Datasets/spoca_pruned_features.csv`` lists every feature with its area and
+its overlap with STRIDE.
+
+Usage: uv run python make_pruned_spoca_targets.py [--stride-dir PATH]
+"""
+
+import argparse
+from concurrent.futures import ProcessPoolExecutor
+from functools import partial
+from pathlib import Path
+
+import numpy as np
+import pandas as pd
+from astropy.io import fits
+from scipy import ndimage
+
+from make_stride_datasets import CONFIDENCE_THRESHOLD, DATASET_DIR_NAME, DEFAULT_STRIDE_DIR
+from make_union_targets import SPOCA, STRIDE
+
+MIN_OVERLAP = 0.01  # smallest fraction of a SPoCA feature that must be in the STRIDE map
+KEPT, REMOVED = 1, 2
+INDEX_COLUMNS = ["spoca_pruned_path", "spoca_n_features", "spoca_n_removed", "spoca_removed_area_fraction"]
+
+
+def process(dataset_dir, row):
+    union_hdu = fits.open(dataset_dir / row.union_path)[1]
+    stride = (union_hdu.data & STRIDE) > 0
+    spoca = (union_hdu.data & SPOCA) > 0
+
+    # Features touching by a corner are one feature.
+    labels, n = ndimage.label(spoca, structure=np.ones((3, 3)))
+    ids = np.arange(1, n + 1)
+    area = ndimage.sum_labels(spoca, labels, ids)
+    in_stride = ndimage.sum_labels(stride, labels, ids)
+    overlap = in_stride / area
+    kept = overlap >= MIN_OVERLAP
+    data = np.where(spoca, np.r_[False, kept][labels] * (KEPT - REMOVED) + REMOVED, 0).astype(np.uint8)
+
+    header = union_hdu.header.copy()  # WCS, date, observer and sources of the union map
+    for key in ("CONTENT", "COMMENT", "HISTORY"):
+        header.remove(key, remove_all=True)
+    header["CONTENT"] = "SPoCA coronal holes pruned with the STRIDE-CH map"
+    header["COMMENT"] = "0: none, 1: SPoCA feature kept, 2: SPoCA feature removed"
+    header["COMMENT"] = "Same pixel grid and time as the AIA 193 input (AIAFN)"
+    header["MIN_OVLP"] = (MIN_OVERLAP, "min fraction of a feature in the STRIDE map")
+    header["NFEAT"] = (n, "number of connected SPoCA features")
+    header["NREMOVED"] = (int((~kept).sum()), "number of removed features")
+    header["HISTORY"] = "SPoCA features (connected areas) with less than MIN_OVLP of their"
+    header["HISTORY"] = "pixels in the STRIDE map (confidence >= CONF_THR) are removed"
+    name = row.filename.replace("ensemble_map", "SPoCA_pruned_map")
+    path = dataset_dir / row.split / "target_spoca_pruned" / name
+    path.parent.mkdir(exist_ok=True)
+    fits.HDUList([fits.PrimaryHDU(), fits.CompImageHDU(data, header)]).writeto(path, overwrite=True)
+
+    features = pd.DataFrame(
+        dict(
+            filename=row.filename,
+            split=row.split,
+            feature=ids,
+            area_px=area.astype(int),
+            stride_px=in_stride.astype(int),
+            stride_fraction_of_feature=overlap,
+            feature_fraction_of_stride=in_stride / max(stride.sum(), 1),
+            kept=kept,
+        )
+    )
+    summary = dict(
+        spoca_pruned_path=str(path.relative_to(dataset_dir)),
+        spoca_n_features=n,
+        spoca_n_removed=int((~kept).sum()),
+        spoca_removed_area_fraction=area[~kept].sum() / max(area.sum(), 1),
+    )
+    return summary, features
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("--stride-dir", type=Path, default=DEFAULT_STRIDE_DIR)
+    args = parser.parse_args()
+
+    dataset_dir = args.stride_dir.expanduser() / DATASET_DIR_NAME
+    index = pd.read_csv(dataset_dir / "index.csv").drop(columns=INDEX_COLUMNS, errors="ignore")
+    with ProcessPoolExecutor(max_workers=4) as pool:
+        results = list(pool.map(partial(process, dataset_dir), [row for _, row in index.iterrows()]))
+    summaries, features = zip(*results)
+    index = pd.concat([index, pd.DataFrame(summaries, index=index.index)], axis=1)
+    index.to_csv(dataset_dir / "index.csv", index=False, float_format="%.6f")
+    features = pd.concat(features, ignore_index=True)
+    features.to_csv(dataset_dir / "spoca_pruned_features.csv", index=False, float_format="%.6f")
+
+    print(f"{len(index)} pruned SPoCA maps written")
+    per_split = features.groupby("split").apply(
+        lambda f: pd.Series(
+            dict(
+                features=len(f),
+                removed=(~f.kept).sum(),
+                removed_area_fraction=f.area_px[~f.kept].sum() / f.area_px.sum(),
+            )
+        ),
+        include_groups=False,
+    )
+    print(per_split.round(3))
+    print("maps left without any SPoCA feature:", (index.spoca_n_removed == index.spoca_n_features).sum())
+
+
+if __name__ == "__main__":
+    main()
