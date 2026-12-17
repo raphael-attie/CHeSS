@@ -49,12 +49,15 @@ MAX_OFFSET = 6 * u.hour
 
 def closest_run(aia_time):
     """SPoCA CH events of the run closest to aia_time: (parsed, raw) HEK tables."""
-    result = Fido.search(
-        a.Time(aia_time - MAX_OFFSET, aia_time + MAX_OFFSET),
-        a.hek.EventType("CH"),
-        a.hek.FRM.Name == "SPoCA",
-    )["hek"]
-    if len(result) == 0:
+    for _ in range(3):  # the HEK now and then returns nothing for a time range it has events for
+        result = Fido.search(
+            a.Time(aia_time - MAX_OFFSET, aia_time + MAX_OFFSET),
+            a.hek.EventType("CH"),
+            a.hek.FRM.Name == "SPoCA",
+        )["hek"]
+        if len(result) > 0:
+            break
+    else:
         return None, None
     offsets = abs((result["event_endtime"] - aia_time).to_value(u.s))
     if offsets.min() > MAX_OFFSET.to_value(u.s):
