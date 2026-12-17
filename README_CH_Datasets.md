@@ -323,22 +323,20 @@ the time of the AIA 193 input, like the union maps it is derived from:
 - **Rule.** A feature is a connected area of the SPoCA mask (touching or
   overlapping polygons count as one). It is kept when at least 1 % of its
   pixels (`MIN_OVLP`) are in the STRIDE map (confidence ≥ 0.9), or when it is
-  polar, and removed entirely otherwise.
+  polar, and removed otherwise. A feature is kept or removed whole, never cut.
 - **Polar coronal holes.** STRIDE often has no polar coronal hole where SPoCA
-  draws one along the limb. A feature that reaches beyond 60° of heliographic
-  latitude, north or south (`POLARLAT`), is therefore always kept, and kept
-  whole, including the part that extends to lower latitudes.
+  draws one along the limb. A feature with more than 50 % of its pixels
+  (`MIN_POLR`) beyond 60° of heliographic latitude, north or south
+  (`POLARLAT`), is therefore always kept.
 - **What was removed.** The masks hold 576 features of 100 pixels or more:
-  178 are confirmed by STRIDE, 241 are kept only for being polar (`NPOLAR`),
-  and 157 are removed (16 % of the SPoCA area). Every removed feature has no
+  178 are confirmed by STRIDE, 215 are kept only for being polar (`NPOLAR`),
+  and 183 are removed (19 % of the SPoCA area). Every removed feature has no
   STRIDE pixel at all: no feature lies between 0 and 1 %, and the smallest
-  overlap of a kept feature is 1.2 %. Of the 241 polar ones, 26 have less than
-  half of their pixels beyond 60° and 11 less than a tenth: these are polar
-  holes extending towards the equator, or lower-latitude features that just
-  reach 60° (`polar_px` in `spoca_pruned_features.csv`). Another 499
-  "features" are specks of 1 to about 100 pixels left by the filling of thin
-  polygons along the limb, most of them polar and so kept. Every map keeps at
-  least one SPoCA feature.
+  overlap of a kept feature is 1.2 %. 26 of the removed features reach beyond
+  60° with half of their pixels or less (`polar_px` in
+  `spoca_pruned_features.csv`). Another 499 "features" are specks of 1 to
+  about 100 pixels left by the filling of thin polygons along the limb, most of
+  them polar and so kept. One map (train) keeps no SPoCA feature.
 - **Caveat.** Below 60°, STRIDE also misses some dark areas that SPoCA
   outlines, so the pruning removes more than filaments: anything STRIDE does
   not confirm.
