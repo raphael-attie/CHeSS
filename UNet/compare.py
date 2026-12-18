@@ -2,19 +2,21 @@
 
 Each run of the directory is one architecture (U-Net or Res-UNet) trained on
 one set of targets with one seed, from the AIA 193 images alone or with the
-HMI magnetograms, and evaluated on its test set by UNet.predict. The figures
-go to <runs>/figures:
+HMI magnetograms, standardized in the model or not, and evaluated on its test
+set by UNet.predict. The figures go to <runs>/figures:
 
     architectures_<targets>.png   U-Net against Res-UNet on one set of targets
     targets_<architecture>.png    union against pruned SPoCA targets for one architecture
     acwe_vs_stride.png            the ACWE masks against the two STRIDE sets
-    inputs_<targets>.png          AIA 193 alone against AIA 193 and HMI on one set of targets
+    inputs_<targets>.png          AIA 193 alone against AIA 193 and HMI on one set of targets,
+                                  both standardized
+    scaling_<targets>.png         AIA 193 scaled from 0 to 1 against AIA 193 standardized
     segmentations/                test images with the target and the predictions of the
                                   models side by side (first seed): stride and acwe for the
                                   two architectures, stride_hmi with and without HMI as well
 
-All but inputs_<targets>.png and segmentations/stride_hmi are of the runs
-without the magnetograms.
+The first three kinds of figures, segmentations/stride and segmentations/acwe
+are of the runs on the AIA 193 images scaled from 0 to 1.
 
 and two tables: scores.csv, the test scores of every run, and summary.csv,
 their mean and standard deviation over the seeds.
@@ -43,10 +45,15 @@ matplotlib.use("Agg")
 import matplotlib.pyplot as plt  # noqa: E402
 
 # Label and colour of each architecture (by its residual blocks), of each set of targets and
-# of each input (by its magnetogram channel).
+# of each input (by its magnetogram channel and its standardization).
 # The two ACWE sets differ by their number of training images: same colour, the subset hollow.
 ARCHITECTURES = {False: ("U-Net", "#257de0"), True: ("Res-UNet", "#f47230")}
-INPUTS = {False: ("AIA 193", "#008a17"), True: ("AIA 193 + HMI", "#ee7fac")}
+INPUTS = {
+    (False, False): ("AIA 193", "#f2a600"),
+    (False, True): ("AIA 193, standardized", "#008a17"),
+    (True, False): ("AIA 193 + HMI", "#6a4ce2"),
+    (True, True): ("AIA 193 + HMI, standardized", "#ee7fac"),
+}
 TARGETS = {
     "union_c0.8": ("Union (STRIDE or SPoCA)", "#00b894"),
     "spoca_pruned_c0.8": ("Pruned SPoCA", "#6a4ce2"),
@@ -89,7 +96,8 @@ def load_runs(runs_dir):
             {
                 "targets": targets + (str(config["train_samples"]) if config["train_samples"] else ""),
                 "res_block": config["res_block"],
-                "hmi": config.get("hmi", False),  # absent from the runs made before the option
+                # (magnetogram channel, standardization): options absent from the first runs
+                "inputs": (config.get("hmi", False), config.get("standardize", False)),
                 "seed": config["seed"],
                 "config": config,
                 "steps_per_epoch": int(np.ceil(config["train_images"] / config["batch_size"])),
@@ -102,14 +110,14 @@ def load_runs(runs_dir):
     return runs
 
 
-def select(runs, targets, res_block, hmi=False):
-    return [run for run in runs if (run["targets"], run["res_block"], run["hmi"]) == (targets, res_block, hmi)]
+def select(runs, targets, res_block, inputs=(False, False)):
+    return [run for run in runs if (run["targets"], run["res_block"], run["inputs"]) == (targets, res_block, inputs)]
 
 
-def group(runs, targets, res_block, by, hmi=False):
+def group(runs, targets, res_block, by, inputs=(False, False)):
     """A group of runs to draw as one series, labelled and coloured by "architecture", "targets" or "inputs"."""
-    label, colour = {"architecture": ARCHITECTURES[res_block], "targets": TARGETS[targets], "inputs": INPUTS[hmi]}[by]
-    return {"label": label, "colour": colour, "hollow": targets in HOLLOW, "runs": select(runs, targets, res_block, hmi)}
+    label, colour = {"architecture": ARCHITECTURES[res_block], "targets": TARGETS[targets], "inputs": INPUTS[inputs]}[by]
+    return {"label": label, "colour": colour, "hollow": targets in HOLLOW, "runs": select(runs, targets, res_block, inputs)}
 
 
 def image_iou(group):
@@ -225,7 +233,7 @@ def test_images(run):
         **{key: config[key] for key in ("target", "confidence")},
         **{key: config[key] and Path(config[key]) for key in ("stride_dir", "acwe_dir", "cache_dir")},
     )
-    samples, dataset = data.split_dataset(args, "test", config["size"], batch_size=4, hmi=run["hmi"])
+    samples, dataset = data.split_dataset(args, "test", config["size"], batch_size=4, hmi=run["inputs"][0])
     images, masks = (np.concatenate(batches)[..., 0] for batches in zip(*dataset.as_numpy_iterator()))
     return [sample[0] for sample in samples], images, masks
 
@@ -237,7 +245,7 @@ def figures_of_segmentations(runs, rows, columns, output_dir, n_images=None):
     first seed.
 
     :param rows: names of the sets of targets, as in TARGETS
-    :param columns: kinds of models: (residual blocks, magnetogram channel) each
+    :param columns: kinds of models: (residual blocks, inputs as in INPUTS) each
     :param n_images: draw that many images only, evenly spread in time. Default: all.
     """
     panels = {}  # (row, column) -> images, masks, probabilities, metrics
@@ -260,9 +268,8 @@ def figures_of_segmentations(runs, rows, columns, output_dir, n_images=None):
             for ax, column in zip(row, columns):
                 images, masks, probabilities, metrics = panels[targets, column]
                 draw(ax, images[i], masks[i], probabilities[i].astype(np.float32))
-                model = ARCHITECTURES[column[0]][0] + (f", {INPUTS[True][0]}" if column[1] else "")
                 ax.set_title(
-                    f"{TARGETS[targets][0]}, {model}\n"
+                    f"{TARGETS[targets][0]}, {ARCHITECTURES[column[0]][0]}, {INPUTS[column[1]][0]}\n"
                     f"IoU {metrics.iou[i]:.2f}   boundary F1 {metrics.boundary_f1[i]:.2f}",
                     fontsize=11,
                 )
@@ -285,7 +292,7 @@ def main():
         [
             {
                 "targets": run["targets"],
-                "inputs": INPUTS[run["hmi"]][0],
+                "inputs": INPUTS[run["inputs"]][0],
                 "architecture": ARCHITECTURES[run["res_block"]][0],
                 "seed": run["seed"],
                 **run["scores"],
@@ -309,17 +316,21 @@ def main():
         figure_of_pairs([(*pair, None)], f"Union against pruned SPoCA targets, {name}", figures / f"targets_{name.replace('-', '')}.png")
     if any(run["targets"].startswith("acwe") for run in runs):
         figure_of_targets(runs, figures / "acwe_vs_stride.png")
+    comparisons = {  # of two inputs, on the same targets with the same architecture
+        "inputs": ("AIA 193 alone against AIA 193 and HMI magnetogram, standardized", ((False, True), (True, True))),
+        "scaling": ("AIA 193 scaled from 0 to 1 against AIA 193 standardized", ((False, False), (False, True))),
+    }
     for targets in stride:
-        pairs = [
-            (*(group(runs, targets, res_block, "inputs", hmi) for hmi in INPUTS), name)
-            for res_block, (name, _) in ARCHITECTURES.items()
-        ]
-        title = f"AIA 193 alone against AIA 193 and HMI magnetogram on the targets: {TARGETS[targets][0]}"
-        figure_of_pairs(pairs, title, figures / f"inputs_{targets}.png")
+        for name, (title, both) in comparisons.items():
+            pairs = [
+                (*(group(runs, targets, res_block, "inputs", inputs) for inputs in both), architecture)
+                for res_block, (architecture, _) in ARCHITECTURES.items()
+            ]
+            figure_of_pairs(pairs, f"{title}, on the targets: {TARGETS[targets][0]}", figures / f"{name}_{targets}.png")
 
     if not args.no_segmentations:
-        architectures = [(res_block, False) for res_block in ARCHITECTURES]
-        with_hmi = [(res_block, hmi) for res_block in ARCHITECTURES for hmi in INPUTS]
+        architectures = [(res_block, (False, False)) for res_block in ARCHITECTURES]
+        with_hmi = [(res_block, inputs) for res_block in ARCHITECTURES for inputs in comparisons["inputs"][1]]
         figures_of_segmentations(runs, stride, architectures, figures / "segmentations" / "stride")
         figures_of_segmentations(runs, ("acwe", "acwe112"), architectures, figures / "segmentations" / "acwe", n_images=24)
         figures_of_segmentations(runs, stride, with_hmi, figures / "segmentations" / "stride_hmi")
