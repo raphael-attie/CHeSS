@@ -32,3 +32,14 @@ This section applies only when the repo is on the spark server (Linux aarch64, N
 - Memory is shared between CPU and GPU. Check `nvidia-smi` and `free -g` before training. TensorFlow counts as GPU memory only the `free` column, not `available`, so with `set_memory_growth` alone a run fails with out-of-memory when cached files fill the memory. Pass `--gpu-memory <GB>` to `UNet.train` and `UNet.predict` (`UNet/gpu.py`): an explicit limit is reserved at once and the system drops cached files for it.
 - `glymurrc` on the spark points to the system OpenJPEG and is marked `skip-worktree`. Leave it as it is.
 - The data are in `~/data/CHESS`, the same path relative to `~` as on the Mac.
+
+## On the wsl server
+
+This section applies only when the repo is on the wsl server (Ubuntu under WSL2 on a Windows PC, x86_64, two Quadro RTX 8000, home `/home/rattie`).
+
+- Use the uv environment `.venv/` (`uv sync`, uv is in `~/.local/bin`). On Linux x86_64 it has TensorFlow with the CUDA libraries.
+- Run every TensorFlow program with `TF_GPU_ALLOCATOR=cuda_malloc_async` and `CUDA_VISIBLE_DEVICES=0` or `1`. Without the first, large GPU allocations fail with an out-of-memory error although the memory is free. With it, the GPU peak of `memory.json` is not reliable.
+- `nvidia-smi` is at `/usr/lib/wsl/lib/nvidia-smi`. `glymurrc` points to the system OpenJPEG and is marked `skip-worktree`. Leave it as it is.
+- There is no sudo without a password and no GitHub credential: the repo pulls over https, and commits made there reach GitHub through the Mac (`git fetch wsl:dev/CHeSS <branch>`, then push).
+- Run long jobs in tmux. The Windows PC must not go to sleep: if `ssh wsl` stops answering, that is the first thing to check.
+- The data are in `~/data/CHESS`, the Surya stacks in `~/data/surya_bench`, and the Surya code in `~/dev/surya_workshop` with its own `.venv` (PyTorch).
