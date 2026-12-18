@@ -30,13 +30,19 @@ def main():
     parser.add_argument("predictions", type=Path, help="names and probabilities on the grid of the U-Net (.npz)")
     data.add_target_arguments(parser)
     parser.add_argument("--split", default="test", choices=SPLITS)
+    parser.add_argument(
+        "--samples",
+        type=int,
+        help="read only that many samples of the split, evenly spread in time: those of make_surya_dataset.py "
+        "--test-samples (or --train-samples, --validation-samples). Default: all",
+    )
     parser.add_argument("--figures", type=int, help="plot that many images only, evenly spread in time. Default: all")
     parser.add_argument("--output-dir", type=Path, help="default: scored_<split>_<target>_c<confidence> next to the predictions")
     args = parser.parse_args()
 
     with np.load(args.predictions) as file:
         names, probabilities = [str(name) for name in file["names"]], file["probabilities"].astype(np.float32)
-    samples, dataset = data.split_dataset(args, args.split, probabilities.shape[-1], batch_size=4)
+    samples, dataset = data.split_dataset(args, args.split, probabilities.shape[-1], batch_size=4, n_samples=args.samples)
     images, masks = (np.concatenate(batches) for batches in zip(*dataset.as_numpy_iterator()))
     position = {sample[0]: i for i, sample in enumerate(samples)}
     unknown = [name for name in names if name not in position]
