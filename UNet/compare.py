@@ -313,7 +313,7 @@ def main():
     for res_block, (name, _) in ARCHITECTURES.items():
         pair = (group(runs, targets, res_block, "targets") for targets in stride)
         figure_of_pairs([(*pair, None)], f"Union against pruned SPoCA targets, {name}", figures / f"targets_{name.replace('-', '')}.png")
-    if any(run["targets"].startswith("acwe") for run in runs):
+    if any(run["targets"].startswith("acwe") and run["inputs"] == AIA for run in runs):
         figure_of_targets(runs, figures / "acwe_vs_stride.png")
     comparisons = {  # of two inputs, on the same targets with the same architecture
         "inputs": ("AIA 193 alone against AIA 193 and HMI magnetogram", (AIA, AIA_HMI)),
