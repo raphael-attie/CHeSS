@@ -9,6 +9,8 @@ license = "MIT"
 requires-python = ">=3.14,<3.15"
 dependencies = [
     "tensorflow",
+    # GPU libraries (CUDA 12, cuDNN) from PyPI: only published for Linux x86_64.
+    "tensorflow[and-cuda]; sys_platform == 'linux' and platform_machine == 'x86_64'",
     "sunpy[all]",
     "scikit-image",
     "scikit-learn",
