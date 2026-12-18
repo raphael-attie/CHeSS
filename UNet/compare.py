@@ -1,14 +1,20 @@
 """Figures comparing the runs of UNet/run_comparison.sh.
 
 Each run of the directory is one architecture (U-Net or Res-UNet) trained on
-one set of targets with one seed, and evaluated on its test set by
-UNet.predict. The figures go to <runs>/figures:
+one set of targets with one seed, from the AIA 193 images alone or with the
+HMI magnetograms, and evaluated on its test set by UNet.predict. The figures
+go to <runs>/figures:
 
     architectures_<targets>.png   U-Net against Res-UNet on one set of targets
     targets_<architecture>.png    union against pruned SPoCA targets for one architecture
     acwe_vs_stride.png            the ACWE masks against the two STRIDE sets
+    inputs_<targets>.png          AIA 193 alone against AIA 193 and HMI on one set of targets
     segmentations/                test images with the target and the predictions of the
-                                  two architectures side by side (first seed)
+                                  models side by side (first seed): stride and acwe for the
+                                  two architectures, stride_hmi with and without HMI as well
+
+All but inputs_<targets>.png and segmentations/stride_hmi are of the runs
+without the magnetograms.
 
 and two tables: scores.csv, the test scores of every run, and summary.csv,
 their mean and standard deviation over the seeds.
@@ -36,9 +42,11 @@ from UNet.predict import draw
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt  # noqa: E402
 
-# Label and colour of each architecture (by its residual blocks) and of each set of targets.
+# Label and colour of each architecture (by its residual blocks), of each set of targets and
+# of each input (by its magnetogram channel).
 # The two ACWE sets differ by their number of training images: same colour, the subset hollow.
 ARCHITECTURES = {False: ("U-Net", "#257de0"), True: ("Res-UNet", "#f47230")}
+INPUTS = {False: ("AIA 193", "#008a17"), True: ("AIA 193 + HMI", "#ee7fac")}
 TARGETS = {
     "union_c0.8": ("Union (STRIDE or SPoCA)", "#00b894"),
     "spoca_pruned_c0.8": ("Pruned SPoCA", "#6a4ce2"),
@@ -81,6 +89,7 @@ def load_runs(runs_dir):
             {
                 "targets": targets + (str(config["train_samples"]) if config["train_samples"] else ""),
                 "res_block": config["res_block"],
+                "hmi": config.get("hmi", False),  # absent from the runs made before the option
                 "seed": config["seed"],
                 "config": config,
                 "steps_per_epoch": int(np.ceil(config["train_images"] / config["batch_size"])),
@@ -93,14 +102,14 @@ def load_runs(runs_dir):
     return runs
 
 
-def select(runs, targets, res_block):
-    return [run for run in runs if run["targets"] == targets and run["res_block"] == res_block]
+def select(runs, targets, res_block, hmi=False):
+    return [run for run in runs if (run["targets"], run["res_block"], run["hmi"]) == (targets, res_block, hmi)]
 
 
-def group(runs, targets, res_block, by):
-    """A group of runs to draw as one series: label and colour of its architecture or targets."""
-    label, colour = ARCHITECTURES[res_block] if by == "architecture" else TARGETS[targets]
-    return {"label": label, "colour": colour, "hollow": targets in HOLLOW, "runs": select(runs, targets, res_block)}
+def group(runs, targets, res_block, by, hmi=False):
+    """A group of runs to draw as one series, labelled and coloured by "architecture", "targets" or "inputs"."""
+    label, colour = {"architecture": ARCHITECTURES[res_block], "targets": TARGETS[targets], "inputs": INPUTS[hmi]}[by]
+    return {"label": label, "colour": colour, "hollow": targets in HOLLOW, "runs": select(runs, targets, res_block, hmi)}
 
 
 def image_iou(group):
@@ -171,14 +180,25 @@ def plot_distributions(ax, groups):
     ax.grid(axis="x", visible=False)
 
 
-def figure_of_two(first, second, title, path):
-    """Two groups evaluated on the same test images: scores, validation curves, image by image."""
-    fig, axes = plt.subplots(1, 3, figsize=(17, 5.4), constrained_layout=True, width_ratios=(1.25, 1, 0.9))
-    plot_scores(axes[0], [first, second])
-    plot_validation(axes[1], [first, second])
-    plot_pairs(axes[2], first, second)
-    seeds = sorted(run["seed"] for run in first["runs"])
-    fig.suptitle(f"{title}   ({len(seeds)} seed{'s' * (len(seeds) > 1)} each)", fontsize=13, x=0.01, ha="left")
+def figure_of_pairs(pairs, title, path):
+    """Pairs of groups evaluated on the same test images: scores, validation curves, image by image.
+
+    :param pairs: one row of the figure each: (first group, second group, title of the row or None)
+    """
+    pairs = [pair for pair in pairs if pair[0]["runs"] and pair[1]["runs"]]
+    if not pairs:
+        return
+    fig, axes = plt.subplots(
+        len(pairs), 3, figsize=(17, 5.4 * len(pairs)), constrained_layout=True, width_ratios=(1.25, 1, 0.9), squeeze=False
+    )
+    for row, (first, second, row_title) in zip(axes, pairs):
+        plot_scores(row[0], [first, second])
+        plot_validation(row[1], [first, second])
+        plot_pairs(row[2], first, second)
+        if row_title:
+            row[0].set_title(row_title, loc="left", fontweight="bold")
+    seeds = min(len(grp["runs"]) for first, second, _ in pairs for grp in (first, second))
+    fig.suptitle(f"{title}   ({seeds} seed{'s' * (seeds > 1)} each)", fontsize=13, x=0.01, ha="left")
     fig.savefig(path, dpi=150)
     plt.close(fig)
 
@@ -199,46 +219,50 @@ def figure_of_targets(runs, path):
 
 
 def test_images(run):
-    """Names, images and masks of the test set of a run, at its training size."""
+    """Names, AIA images and masks of the test set of a run, at its training size."""
     config = run["config"]
     args = argparse.Namespace(
         **{key: config[key] for key in ("target", "confidence")},
         **{key: config[key] and Path(config[key]) for key in ("stride_dir", "acwe_dir", "cache_dir")},
     )
-    samples, dataset = data.split_dataset(args, "test", config["size"], batch_size=4)
+    samples, dataset = data.split_dataset(args, "test", config["size"], batch_size=4, hmi=run["hmi"])
     images, masks = (np.concatenate(batches)[..., 0] for batches in zip(*dataset.as_numpy_iterator()))
-    return [name for name, _, _ in samples], images, masks
+    return [sample[0] for sample in samples], images, masks
 
 
-def figures_of_segmentations(runs, rows, output_dir, n_images=None):
-    """One figure per test image: a row per set of targets, a column per architecture.
+def figures_of_segmentations(runs, rows, columns, output_dir, n_images=None):
+    """One figure per test image: a row per set of targets, a column per kind of model.
 
     The sets of targets of the rows share their test images. The runs are those of the
     first seed.
 
     :param rows: names of the sets of targets, as in TARGETS
+    :param columns: kinds of models: (residual blocks, magnetogram channel) each
     :param n_images: draw that many images only, evenly spread in time. Default: all.
     """
-    panels = {}  # (row, column) -> names, images, masks, probabilities, metrics
+    panels = {}  # (row, column) -> images, masks, probabilities, metrics
     for targets in rows:
-        for res_block in ARCHITECTURES:
-            run = min(select(runs, targets, res_block), key=lambda run: run["seed"], default=None)
+        for column in columns:
+            run = min(select(runs, targets, *column), key=lambda run: run["seed"], default=None)
             if run is None:
                 return
             names, images, masks = test_images(run)
             predictions = np.load(run["test_dir"] / "predictions.npz")
             assert list(predictions["names"]) == names
-            panels[targets, res_block] = images, masks, predictions["probabilities"], run["metrics"]
+            panels[targets, column] = images, masks, predictions["probabilities"], run["metrics"]
     output_dir.mkdir(parents=True, exist_ok=True)
     chosen = range(len(names)) if not n_images else np.linspace(0, len(names) - 1, n_images).round().astype(int)
     for i in chosen:
-        fig, axes = plt.subplots(len(rows), 2, figsize=(11, 5.6 * len(rows)), constrained_layout=True, squeeze=False)
+        fig, axes = plt.subplots(
+            len(rows), len(columns), figsize=(5.5 * len(columns), 5.6 * len(rows)), constrained_layout=True, squeeze=False
+        )
         for row, targets in zip(axes, rows):
-            for ax, res_block in zip(row, ARCHITECTURES):
-                images, masks, probabilities, metrics = panels[targets, res_block]
+            for ax, column in zip(row, columns):
+                images, masks, probabilities, metrics = panels[targets, column]
                 draw(ax, images[i], masks[i], probabilities[i].astype(np.float32))
+                model = ARCHITECTURES[column[0]][0] + (f", {INPUTS[True][0]}" if column[1] else "")
                 ax.set_title(
-                    f"{TARGETS[targets][0]}, {ARCHITECTURES[res_block][0]}\n"
+                    f"{TARGETS[targets][0]}, {model}\n"
                     f"IoU {metrics.iou[i]:.2f}   boundary F1 {metrics.boundary_f1[i]:.2f}",
                     fontsize=11,
                 )
@@ -258,28 +282,47 @@ def main():
     figures.mkdir(exist_ok=True)
 
     table = pd.DataFrame(
-        [{"targets": run["targets"], "architecture": ARCHITECTURES[run["res_block"]][0], "seed": run["seed"], **run["scores"]} for run in runs]
+        [
+            {
+                "targets": run["targets"],
+                "inputs": INPUTS[run["hmi"]][0],
+                "architecture": ARCHITECTURES[run["res_block"]][0],
+                "seed": run["seed"],
+                **run["scores"],
+            }
+            for run in runs
+        ]
     )
     table.to_csv(figures / "scores.csv", index=False, float_format="%.4f")
-    summary = table.drop(columns="seed").groupby(["targets", "architecture", "images"]).agg(["mean", "std"])
-    summary.insert(0, ("seeds", ""), table.groupby(["targets", "architecture", "images"]).size())
+    kinds = ["targets", "inputs", "architecture", "images"]
+    summary = table.drop(columns="seed").groupby(kinds).agg(["mean", "std"])
+    summary.insert(0, ("seeds", ""), table.groupby(kinds).size())
     summary.to_csv(figures / "summary.csv", float_format="%.4f")
     print(summary.round(3).to_string())
 
+    stride = ("union_c0.8", "spoca_pruned_c0.8")
     for targets, (label, _) in TARGETS.items():
-        first, second = (group(runs, targets, res_block, "architecture") for res_block in ARCHITECTURES)
-        if first["runs"] and second["runs"]:
-            figure_of_two(first, second, f"U-Net against Res-UNet on the targets: {label}", figures / f"architectures_{targets}.png")
+        pair = (group(runs, targets, res_block, "architecture") for res_block in ARCHITECTURES)
+        figure_of_pairs([(*pair, None)], f"U-Net against Res-UNet on the targets: {label}", figures / f"architectures_{targets}.png")
     for res_block, (name, _) in ARCHITECTURES.items():
-        first, second = (group(runs, targets, res_block, "targets") for targets in ("union_c0.8", "spoca_pruned_c0.8"))
-        if first["runs"] and second["runs"]:
-            figure_of_two(first, second, f"Union against pruned SPoCA targets, {name}", figures / f"targets_{name.replace('-', '')}.png")
+        pair = (group(runs, targets, res_block, "targets") for targets in stride)
+        figure_of_pairs([(*pair, None)], f"Union against pruned SPoCA targets, {name}", figures / f"targets_{name.replace('-', '')}.png")
     if any(run["targets"].startswith("acwe") for run in runs):
         figure_of_targets(runs, figures / "acwe_vs_stride.png")
+    for targets in stride:
+        pairs = [
+            (*(group(runs, targets, res_block, "inputs", hmi) for hmi in INPUTS), name)
+            for res_block, (name, _) in ARCHITECTURES.items()
+        ]
+        title = f"AIA 193 alone against AIA 193 and HMI magnetogram on the targets: {TARGETS[targets][0]}"
+        figure_of_pairs(pairs, title, figures / f"inputs_{targets}.png")
 
     if not args.no_segmentations:
-        figures_of_segmentations(runs, ("union_c0.8", "spoca_pruned_c0.8"), figures / "segmentations" / "stride")
-        figures_of_segmentations(runs, ("acwe", "acwe112"), figures / "segmentations" / "acwe", n_images=24)
+        architectures = [(res_block, False) for res_block in ARCHITECTURES]
+        with_hmi = [(res_block, hmi) for res_block in ARCHITECTURES for hmi in INPUTS]
+        figures_of_segmentations(runs, stride, architectures, figures / "segmentations" / "stride")
+        figures_of_segmentations(runs, ("acwe", "acwe112"), architectures, figures / "segmentations" / "acwe", n_images=24)
+        figures_of_segmentations(runs, stride, with_hmi, figures / "segmentations" / "stride_hmi")
     print(f"Figures and tables: {figures}")
 
 

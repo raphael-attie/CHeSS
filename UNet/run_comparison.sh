@@ -2,6 +2,7 @@
 # Runs of the comparison of the two architectures (U-Net, Res-UNet) on three sets of targets:
 # the union and the pruned SPoCA targets of the STRIDE CH_Datasets (confidence 0.8), and the
 # ACWE masks, once with all their training images and once with as many as the STRIDE sets.
+# Then the STRIDE sets again with the HMI magnetogram as a second input channel.
 # Each run is trained, then evaluated on its test set. A run already evaluated is skipped, so
 # the script can be restarted. UNet.compare then draws the figures.
 #
@@ -36,4 +37,13 @@ for seed in ${*:-0 1 2}; do
     subset="--train-samples 112 --validation-samples 23"
     run acwe112_unet_s$seed "--target acwe" "--figures 24" "--no-res-block --seed $seed --epochs 100 $subset"
     run acwe112_resunet_s$seed "--target acwe" "--figures 24" "--res-block --seed $seed --epochs 100 $subset"
+done
+
+# The STRIDE sets again, with the HMI magnetogram as a second input channel. Nothing else
+# changes, so that each run compares with the one of the same name without "_hmi".
+for seed in ${*:-0 1 2}; do
+    for target in union spoca_pruned; do
+        run ${target}_hmi_unet_s$seed "--target $target --confidence 0.8" "" "--hmi --no-res-block --seed $seed --epochs 100"
+        run ${target}_hmi_resunet_s$seed "--target $target --confidence 0.8" "" "--hmi --res-block --seed $seed --epochs 100"
+    done
 done
