@@ -12,6 +12,8 @@ Four are the kinds of targets of one selection of the STRIDE CH_Datasets
 
 The input is the AIA 193 image. With --hmi, the HMI line-of-sight magnetogram
 of CH_Datasets is a second channel of it (UNet/data.py); the ACWE masks have none.
+With --standardize, the first layer of the model subtracts from each channel
+its median and divides it by its robust standard deviation (data.STANDARD).
 
 The loss is a weighted sum of the binary cross-entropy and of the soft Dice
 loss (--bce-weight, --dice-weight), and the quality metrics are the IoU and
@@ -23,7 +25,7 @@ history.png), and the options of the run with the number of images (config.json)
 
 Usage, from the repository root:
     python -m UNet.train [--target union] [--confidence 0.9] [--size 512] [--epochs 50]
-    python -m UNet.train --target spoca_pruned --confidence 0.8 --hmi
+    python -m UNet.train --target spoca_pruned --confidence 0.8 --hmi --standardize
     python -m UNet.train --target acwe
 """
 
@@ -68,6 +70,12 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     data.add_target_arguments(parser)
     parser.add_argument("--hmi", action="store_true", help="add the HMI magnetogram as a second input channel")
+    parser.add_argument(
+        "--standardize",
+        action="store_true",
+        help="standardize each input channel in the model, with the median and the median absolute deviation "
+        "of the training images of CH_Datasets (confidence 0.8)",
+    )
     parser.add_argument("--train-samples", type=int, help="train on that many samples only, evenly spread in time")
     parser.add_argument("--validation-samples", type=int, help="validate on that many samples only, likewise")
     parser.add_argument("--size", type=int, default=512, help="side of the training images, a divisor of 4096")
@@ -94,7 +102,8 @@ def main():
     parser.add_argument(
         "--run-dir",
         type=Path,
-        help="default: runs/<target>_c<confidence>_<size>, with _hmi after the confidence for --hmi, or runs/acwe_<size>",
+        help="default: runs/<target>_c<confidence>_<size>, or runs/acwe_<size>, "
+        "with _hmi and _std before the size for --hmi and --standardize",
     )
     add_gpu_argument(parser)
     args = parser.parse_args()
@@ -104,7 +113,8 @@ def main():
     configure_gpu(args.gpu_memory)
     keras.utils.set_random_seed(args.seed)
 
-    run_dir = args.run_dir or Path("runs") / f"{data.target_name(args)}{'_hmi' * args.hmi}_{args.size}"
+    inputs = "_hmi" * args.hmi + "_std" * args.standardize
+    run_dir = args.run_dir or Path("runs") / f"{data.target_name(args)}{inputs}_{args.size}"
     run_dir.mkdir(parents=True, exist_ok=True)
 
     train_samples, train = data.split_dataset(
@@ -117,7 +127,13 @@ def main():
     config = vars(args) | {"train_images": len(train_samples), "validation_images": len(validation_samples)}
     (run_dir / "config.json").write_text(json.dumps(config, default=str, indent=2))
 
-    unet = unet_model((args.size, args.size, 1 + args.hmi), n_classes=1, filters=args.filters, res_block=args.res_block)
+    unet = unet_model(
+        (args.size, args.size, 1 + args.hmi),
+        n_classes=1,
+        filters=args.filters,
+        res_block=args.res_block,
+        input_statistics=data.STANDARD[: 1 + args.hmi] if args.standardize else None,
+    )
     unet.compile(
         optimizer=keras.optimizers.Adam(learning_rate=args.learning_rate),
         loss=losses.bce_dice_loss(args.bce_weight, args.dice_weight),

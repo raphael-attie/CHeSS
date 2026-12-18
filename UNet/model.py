@@ -83,7 +83,7 @@ def expanding_miniblock(inputs, skip_connection,
 def unet_model(input_shape, n_classes, filters,
                ksize=3, batch_norm=True, max_pools=None,
                kinit='HeNormal', res_block=False, transpose_conv=False, final_activation='sigmoid',
-               dropout=None):
+               dropout=None, input_statistics=None):
 
     """
     Creates the U-Net model made of:
@@ -106,6 +106,9 @@ def unet_model(input_shape, n_classes, filters,
     :param transpose_conv: determines whether you upsample with transpose convolution or with UpSampling2D + convolution
     :param final_activation: output layer activation function
     :param dropout: tuple of dropout rates, one per mini block of the encoder. Default: no dropout.
+    :param input_statistics: (centre, spread) of each input channel. The first layer then subtracts its centre
+                        from each channel and divides it by its spread. These constants are saved with the
+                        model, which takes the same inputs as without them. Default: inputs used as they are.
     """
 
     if max_pools is None:
@@ -118,6 +121,9 @@ def unet_model(input_shape, n_classes, filters,
     # Contracting branch: stack the encoder mini blocks
     skips = []
     x = [inputs, 0]
+    if input_statistics is not None:
+        centres, spreads = zip(*input_statistics)
+        x[0] = layers.Normalization(mean=centres, variance=[spread ** 2 for spread in spreads])(inputs)
     for nf, mp, do in zip(filters, max_pools, dropout):
         x = contracting_miniblock(x[0], n_filters=nf, ksize=ksize, kinit=kinit,
                                   batch_norm=batch_norm, max_pooling=mp, res_block=res_block,
