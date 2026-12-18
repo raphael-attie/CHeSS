@@ -74,6 +74,51 @@ def plot(path, title, image, mask, probability):
     plt.close(fig)
 
 
+def evaluate(names, images, masks, probabilities, output_dir, figures=None):
+    """Score predicted probabilities against their targets, and write the files and the figures.
+
+    :param names: names of the images
+    :param images: their input channels, of shape (images, size, size, channels), scaled as by UNet.data
+    :param masks: boolean targets, of shape (images, size, size)
+    :param probabilities: predicted probabilities of coronal hole, of the same shape
+    :param output_dir: where metrics.csv, scores.json, predictions.npz, memory.json and the figures go
+    :param figures: plot that many images only, evenly spread. Default: all
+    :return: the scores of the set (UNet.scores.summarize)
+    """
+    predicted = probabilities > 0.5
+    ious, dices = (
+        keras.ops.convert_to_numpy(metric(masks[..., None].astype("float32"), probabilities[..., None].astype("float32")))
+        for metric in (losses.iou, losses.dice_coef)
+    )
+    metrics = pd.DataFrame(
+        {
+            "date": names,
+            "iou": ious,
+            "dice_coef": dices,
+            "boundary_f1": [scores.boundary_f1(m, p) for m, p in zip(masks, predicted)],
+            "intersection_px": (masks & predicted).sum(axis=(1, 2)),
+            "target_px": masks.sum(axis=(1, 2)),
+            "predicted_px": predicted.sum(axis=(1, 2)),
+        }
+    )
+    summary = scores.summarize(metrics)
+
+    output_dir.mkdir(parents=True, exist_ok=True)
+    metrics.to_csv(output_dir / "metrics.csv", index=False, float_format="%.4f")
+    (output_dir / "scores.json").write_text(json.dumps(summary, indent=2, default=float))
+    np.savez_compressed(output_dir / "predictions.npz", names=names, probabilities=probabilities.astype(np.float16))
+    plotted = range(len(names)) if not figures else np.linspace(0, len(names) - 1, figures).round().astype(int)
+    for i in plotted:
+        title = f"{names[i]}   IoU {ious[i]:.2f}   boundary F1 {metrics.boundary_f1[i]:.2f}"
+        plot(output_dir / f"{names[i]}.png", title, images[i], masks[i], probabilities[i])
+
+    print(metrics.to_string(index=False, float_format="%.3f"))
+    print(f"{len(metrics)} images. {scores.format_scores(summary)}")
+    print(f"Peak memory used, in GB: {save_peak_memory(output_dir / 'memory.json')}")
+    print(f"Figures, metrics.csv, scores.json and predictions.npz: {output_dir}")
+    return summary
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("model", type=Path, help="model saved by UNet.train (.keras)")
@@ -93,40 +138,9 @@ def main():
     samples, dataset = data.split_dataset(args, args.split, size, batch_size=4, hmi=hmi)
     images, masks = (np.concatenate(batches) for batches in zip(*dataset.as_numpy_iterator()))
     probabilities = unet.predict(images, batch_size=4, verbose=0)[..., 0]
-    masks, predicted = masks[..., 0] > 0.5, probabilities > 0.5
-    names = [sample[0] for sample in samples]
-
-    ious, dices = (
-        keras.ops.convert_to_numpy(metric(masks[..., None].astype("float32"), probabilities[..., None]))
-        for metric in (losses.iou, losses.dice_coef)
-    )
-    metrics = pd.DataFrame(
-        {
-            "date": names,
-            "iou": ious,
-            "dice_coef": dices,
-            "boundary_f1": [scores.boundary_f1(m, p) for m, p in zip(masks, predicted)],
-            "intersection_px": (masks & predicted).sum(axis=(1, 2)),
-            "target_px": masks.sum(axis=(1, 2)),
-            "predicted_px": predicted.sum(axis=(1, 2)),
-        }
-    )
-    summary = scores.summarize(metrics)
-
     output_dir = args.output_dir or args.model.parent / f"{args.split}_{data.target_name(args)}"
-    output_dir.mkdir(parents=True, exist_ok=True)
-    metrics.to_csv(output_dir / "metrics.csv", index=False, float_format="%.4f")
-    (output_dir / "scores.json").write_text(json.dumps(summary, indent=2, default=float))
-    np.savez_compressed(output_dir / "predictions.npz", names=names, probabilities=probabilities.astype(np.float16))
-    plotted = range(len(names)) if not args.figures else np.linspace(0, len(names) - 1, args.figures).round().astype(int)
-    for i in plotted:
-        title = f"{names[i]}   IoU {ious[i]:.2f}   boundary F1 {metrics.boundary_f1[i]:.2f}"
-        plot(output_dir / f"{names[i]}.png", title, images[i], masks[i], probabilities[i])
-
-    print(metrics.to_string(index=False, float_format="%.3f"))
-    print(f"{len(metrics)} images. {scores.format_scores(summary)}")
-    print(f"Peak memory used, in GB: {save_peak_memory(output_dir / 'memory.json')}")
-    print(f"Figures, metrics.csv, scores.json and predictions.npz: {output_dir}")
+    names = [sample[0] for sample in samples]
+    evaluate(names, images, masks[..., 0] > 0.5, probabilities, output_dir, args.figures)
 
 
 if __name__ == "__main__":
