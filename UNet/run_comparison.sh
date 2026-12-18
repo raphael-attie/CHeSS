@@ -1,9 +1,10 @@
 #!/bin/sh
 # Runs of the comparison of the two architectures (U-Net, Res-UNet) on three sets of targets:
-# the union and the pruned SPoCA targets of the STRIDE CH_Datasets (confidence 0.8), and the
-# ACWE masks, once with all their training images and once with as many as the STRIDE sets.
-# Then the STRIDE sets again with standardized inputs, without and with the HMI magnetogram
-# as a second input channel.
+# the union and the pruned SPoCA targets of the STRIDE CH_Datasets (confidence 0.8), from the
+# AIA 193 image alone ("std") and with the HMI magnetogram as a second input channel
+# ("std_hmi"), and the ACWE masks, once with all their training images and once with as many
+# as the STRIDE sets. All with standardized inputs. The first runs, on AIA 193 images scaled
+# from 0 to 1, come last: they show what the standardization changes.
 # Each run is trained, then evaluated on its test set. A run already evaluated is skipped, so
 # the script can be restarted. UNet.compare then draws the figures.
 #
@@ -24,26 +25,9 @@ run() {  # run <name> <options of the set of targets> <options of UNet.predict> 
 }
 
 mkdir -p $RUNS
+subset="--train-samples 112 --validation-samples 23"
 for seed in ${*:-0 1 2}; do
-    for target in union spoca_pruned; do
-        run ${target}_unet_s$seed "--target $target --confidence 0.8" "" "--no-res-block --seed $seed --epochs 100"
-        run ${target}_resunet_s$seed "--target $target --confidence 0.8" "" "--res-block --seed $seed --epochs 100"
-    done
-    # All the ACWE images: 14 times more per epoch than a STRIDE set, so fewer epochs. Trained once.
-    if [ $seed = 0 ]; then
-        run acwe_unet_s0 "--target acwe" "--figures 24" "--no-res-block --seed 0 --epochs 15"
-        run acwe_resunet_s0 "--target acwe" "--figures 24" "--res-block --seed 0 --epochs 15"
-    fi
-    # As many ACWE training and validation images as in a STRIDE set, for as many epochs.
-    subset="--train-samples 112 --validation-samples 23"
-    run acwe112_unet_s$seed "--target acwe" "--figures 24" "--no-res-block --seed $seed --epochs 100 $subset"
-    run acwe112_resunet_s$seed "--target acwe" "--figures 24" "--res-block --seed $seed --epochs 100 $subset"
-done
-
-# The STRIDE sets again with standardized inputs: the AIA 193 image alone ("std"), then with the
-# HMI magnetogram as a second input channel ("std_hmi"). Nothing else changes, so that a run
-# compares with the one of the same name without "_hmi", and that one with the one without "_std".
-for seed in ${*:-0 1 2}; do
+    # Nothing but the magnetogram differs between a run and the one of the same name with "_hmi".
     for target in union spoca_pruned; do
         for inputs in std std_hmi; do
             if [ $inputs = std ]; then hmi=; else hmi=--hmi; fi
@@ -52,4 +36,26 @@ for seed in ${*:-0 1 2}; do
             run ${target}_${inputs}_resunet_s$seed "--target $target --confidence 0.8" "" "--res-block $train"
         done
     done
+    # As many ACWE training and validation images as in a STRIDE set, for as many epochs.
+    train="--standardize --seed $seed --epochs 100 $subset"
+    run acwe112_std_unet_s$seed "--target acwe" "--figures 24" "--no-res-block $train"
+    run acwe112_std_resunet_s$seed "--target acwe" "--figures 24" "--res-block $train"
+    # All the ACWE images: 14 times more per epoch than a STRIDE set, so fewer epochs. Trained once.
+    if [ $seed = 0 ]; then
+        run acwe_std_unet_s0 "--target acwe" "--figures 24" "--standardize --no-res-block --seed 0 --epochs 15"
+        run acwe_std_resunet_s0 "--target acwe" "--figures 24" "--standardize --res-block --seed 0 --epochs 15"
+    fi
 done
+
+# The first runs, on AIA 193 images scaled from 0 to 1 and not standardized: the STRIDE sets
+# with two seeds, the ACWE masks with one.
+for seed in 0 1; do
+    for target in union spoca_pruned; do
+        run ${target}_unet_s$seed "--target $target --confidence 0.8" "" "--no-res-block --seed $seed --epochs 100"
+        run ${target}_resunet_s$seed "--target $target --confidence 0.8" "" "--res-block --seed $seed --epochs 100"
+    done
+done
+run acwe_unet_s0 "--target acwe" "--figures 24" "--no-res-block --seed 0 --epochs 15"
+run acwe_resunet_s0 "--target acwe" "--figures 24" "--res-block --seed 0 --epochs 15"
+run acwe112_unet_s0 "--target acwe" "--figures 24" "--no-res-block --seed 0 --epochs 100 $subset"
+run acwe112_resunet_s0 "--target acwe" "--figures 24" "--res-block --seed 0 --epochs 100 $subset"

@@ -8,15 +8,13 @@ set by UNet.predict. The figures go to <runs>/figures:
     architectures_<targets>.png   U-Net against Res-UNet on one set of targets
     targets_<architecture>.png    union against pruned SPoCA targets for one architecture
     acwe_vs_stride.png            the ACWE masks against the two STRIDE sets
-    inputs_<targets>.png          AIA 193 alone against AIA 193 and HMI on one set of targets,
-                                  both standardized
-    scaling_<targets>.png         AIA 193 scaled from 0 to 1 against AIA 193 standardized
+    inputs_<targets>.png          AIA 193 alone against AIA 193 and HMI on one set of targets
+    scaling_<targets>.png         AIA 193 standardized against AIA 193 scaled from 0 to 1
     segmentations/                test images with the target and the predictions of the
                                   models side by side (first seed): stride and acwe for the
                                   two architectures, stride_hmi with and without HMI as well
 
-The first three kinds of figures, segmentations/stride and segmentations/acwe
-are of the runs on the AIA 193 images scaled from 0 to 1.
+All are of the runs with standardized inputs, but for scaling_<targets>.png.
 
 and two tables: scores.csv, the test scores of every run, and summary.csv,
 their mean and standard deviation over the seeds.
@@ -49,11 +47,12 @@ import matplotlib.pyplot as plt  # noqa: E402
 # The two ACWE sets differ by their number of training images: same colour, the subset hollow.
 ARCHITECTURES = {False: ("U-Net", "#257de0"), True: ("Res-UNet", "#f47230")}
 INPUTS = {
-    (False, False): ("AIA 193", "#f2a600"),
-    (False, True): ("AIA 193, standardized", "#008a17"),
-    (True, False): ("AIA 193 + HMI", "#6a4ce2"),
-    (True, True): ("AIA 193 + HMI, standardized", "#ee7fac"),
+    (False, True): ("AIA 193", "#008a17"),
+    (True, True): ("AIA 193 + HMI", "#ee7fac"),
+    (False, False): ("AIA 193, scaled from 0 to 1", "#f2a600"),
+    (True, False): ("AIA 193 + HMI, scaled", "#6a4ce2"),
 }
+AIA, AIA_HMI, AIA_SCALED = (False, True), (True, True), (False, False)  # AIA is that of all the figures but two
 TARGETS = {
     "union_c0.8": ("Union (STRIDE or SPoCA)", "#00b894"),
     "spoca_pruned_c0.8": ("Pruned SPoCA", "#6a4ce2"),
@@ -110,11 +109,11 @@ def load_runs(runs_dir):
     return runs
 
 
-def select(runs, targets, res_block, inputs=(False, False)):
+def select(runs, targets, res_block, inputs=AIA):
     return [run for run in runs if (run["targets"], run["res_block"], run["inputs"]) == (targets, res_block, inputs)]
 
 
-def group(runs, targets, res_block, by, inputs=(False, False)):
+def group(runs, targets, res_block, by, inputs=AIA):
     """A group of runs to draw as one series, labelled and coloured by "architecture", "targets" or "inputs"."""
     label, colour = {"architecture": ARCHITECTURES[res_block], "targets": TARGETS[targets], "inputs": INPUTS[inputs]}[by]
     return {"label": label, "colour": colour, "hollow": targets in HOLLOW, "runs": select(runs, targets, res_block, inputs)}
@@ -317,10 +316,10 @@ def main():
     if any(run["targets"].startswith("acwe") for run in runs):
         figure_of_targets(runs, figures / "acwe_vs_stride.png")
     comparisons = {  # of two inputs, on the same targets with the same architecture
-        "inputs": ("AIA 193 alone against AIA 193 and HMI magnetogram, standardized", ((False, True), (True, True))),
-        "scaling": ("AIA 193 scaled from 0 to 1 against AIA 193 standardized", ((False, False), (False, True))),
+        "inputs": ("AIA 193 alone against AIA 193 and HMI magnetogram", (AIA, AIA_HMI)),
+        "scaling": ("AIA 193 standardized against AIA 193 scaled from 0 to 1", (AIA, AIA_SCALED)),
     }
-    for targets in stride:
+    for targets in TARGETS:
         for name, (title, both) in comparisons.items():
             pairs = [
                 (*(group(runs, targets, res_block, "inputs", inputs) for inputs in both), architecture)
@@ -329,8 +328,8 @@ def main():
             figure_of_pairs(pairs, f"{title}, on the targets: {TARGETS[targets][0]}", figures / f"{name}_{targets}.png")
 
     if not args.no_segmentations:
-        architectures = [(res_block, (False, False)) for res_block in ARCHITECTURES]
-        with_hmi = [(res_block, inputs) for res_block in ARCHITECTURES for inputs in comparisons["inputs"][1]]
+        architectures = [(res_block, AIA) for res_block in ARCHITECTURES]
+        with_hmi = [(res_block, inputs) for res_block in ARCHITECTURES for inputs in (AIA, AIA_HMI)]
         figures_of_segmentations(runs, stride, architectures, figures / "segmentations" / "stride")
         figures_of_segmentations(runs, ("acwe", "acwe112"), architectures, figures / "segmentations" / "acwe", n_images=24)
         figures_of_segmentations(runs, stride, with_hmi, figures / "segmentations" / "stride_hmi")
