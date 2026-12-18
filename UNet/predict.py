@@ -11,6 +11,7 @@ channel (trained with --hmi). The output directory also gets:
     scores.json       the scores of the whole split, averaged over the images and from all
                       their pixels pooled together (UNet/scores.py)
     predictions.npz   the names of the images and their predicted probabilities
+    memory.json       the most memory the evaluation used
 
 Give the selection (--confidence) the model was trained on: the splits of two
 selections differ, so a test map of one can be a training map of the other.
@@ -32,7 +33,7 @@ import sunpy.visualization.colormaps  # noqa: F401 (registers the sdoaia193 colo
 
 from make_stride_datasets import SPLITS
 from UNet import data, losses, scores
-from UNet.gpu import add_gpu_argument, configure_gpu
+from UNet.gpu import add_gpu_argument, configure_gpu, save_peak_memory
 
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt  # noqa: E402
@@ -124,6 +125,7 @@ def main():
 
     print(metrics.to_string(index=False, float_format="%.3f"))
     print(f"{len(metrics)} images. {scores.format_scores(summary)}")
+    print(f"Peak memory used, in GB: {save_peak_memory(output_dir / 'memory.json')}")
     print(f"Figures, metrics.csv, scores.json and predictions.npz: {output_dir}")
 
 

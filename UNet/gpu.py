@@ -1,4 +1,8 @@
-"""GPU memory set-up shared by the training and prediction scripts."""
+"""GPU memory set-up and record of the memory used, shared by the training and prediction scripts."""
+
+import json
+import resource
+import sys
 
 import tensorflow as tf
 
@@ -27,3 +31,17 @@ def configure_gpu(memory_gb=None):
             tf.config.set_logical_device_configuration(gpu, [limit])
         else:
             tf.config.experimental.set_memory_growth(gpu, True)
+
+
+def save_peak_memory(path):
+    """Write to path, and return, the most memory this program has used so far, in GB.
+
+    peak_ram_gb is the memory of the process itself (its resident set). peak_gpu_gb is what
+    TensorFlow used on the GPU, not what it reserved (--gpu-memory); it is null without a GPU.
+    The first does not include the second, also on the spark where both are in the same memory.
+    """
+    ram = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss * (1 if sys.platform == "darwin" else 1024)
+    gpu = tf.config.experimental.get_memory_info("GPU:0")["peak"] if tf.config.list_physical_devices("GPU") else None
+    memory = {"peak_ram_gb": round(ram / 2**30, 2), "peak_gpu_gb": gpu and round(gpu / 2**30, 2)}
+    path.write_text(json.dumps(memory, indent=2))
+    return memory

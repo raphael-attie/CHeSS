@@ -103,6 +103,13 @@ def load_runs(runs_dir):
                 "history": pd.read_csv(config_path.parent / "history.csv"),
                 "metrics": pd.read_csv(test_dirs[0] / "metrics.csv", dtype={"date": str}),
                 "scores": json.loads((test_dirs[0] / "scores.json").read_text()),
+                # Peak memory of the training and of the evaluation: absent from the first runs
+                "memory": {
+                    f"{step}_{key}": value
+                    for step, path in (("train", config_path.parent), ("test", test_dirs[0]))
+                    if (path / "memory.json").exists()
+                    for key, value in json.loads((path / "memory.json").read_text()).items()
+                },
                 "test_dir": test_dirs[0],
             }
         )
@@ -295,6 +302,7 @@ def main():
                 "architecture": ARCHITECTURES[run["res_block"]][0],
                 "seed": run["seed"],
                 **run["scores"],
+                **run["memory"],
             }
             for run in runs
         ]

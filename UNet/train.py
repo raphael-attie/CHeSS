@@ -21,7 +21,8 @@ the Dice coefficient of the thresholded prediction (UNet/losses.py).
 
 The run directory gets the best model by the validation quantity of --monitor
 (best.keras), the loss and metrics of every epoch (history.csv and
-history.png), and the options of the run with the number of images (config.json).
+history.png), the options of the run with the number of images (config.json),
+and the most memory the training used (memory.json).
 
 Usage, from the repository root:
     python -m UNet.train [--target union] [--confidence 0.9] [--size 512] [--epochs 50]
@@ -36,10 +37,9 @@ from pathlib import Path
 import keras
 import matplotlib
 import numpy as np
-import tensorflow as tf
 
 from UNet import data, losses
-from UNet.gpu import add_gpu_argument, configure_gpu
+from UNet.gpu import add_gpu_argument, configure_gpu, save_peak_memory
 from UNet.model import unet_model
 
 matplotlib.use("Agg")
@@ -155,9 +155,7 @@ def main():
         ],
     )
     plot_history(history.history, run_dir / "history.png")
-    if tf.config.list_physical_devices("GPU"):
-        peak = tf.config.experimental.get_memory_info("GPU:0")["peak"]
-        print(f"Peak GPU memory used: {peak / 2**30:.1f} GB")
+    print(f"Peak memory used, in GB: {save_peak_memory(run_dir / 'memory.json')}")
     best = getattr(np, f"arg{MONITORS[args.monitor]}")(history.history[args.monitor])
     scores = ", ".join(f"{name} {history.history[name][best]:.3f}" for name in ("val_loss", "val_iou", "val_dice_coef"))
     print(f"Best epoch by {args.monitor}: {best + 1} ({scores}). Model: {run_dir / 'best.keras'}")
