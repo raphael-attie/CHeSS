@@ -31,6 +31,7 @@ python -m UNet.predict runs/acwe_512/best.keras --target acwe --figures 24
 |---|---|---|
 | `--target` | `union` | Kind of target: `union` (STRIDE or SPoCA), `spoca_pruned` (SPoCA features confirmed by STRIDE), `stride` or `spoca` (each one alone), or `acwe` (the ACWE masks, with their own images). |
 | `--confidence` | `0.9` | Selection of the maps, `CH_Datasets/confidence_<c>`: `0.9` or `0.8`. Not used with `acwe`. |
+| `--hmi` | off | Add the HMI magnetogram as a second input channel. Not available with `acwe`. |
 | `--train-samples`, `--validation-samples` | all | Use only that many images, evenly spread in time. |
 | `--cache-dir` | none | Keep the reduced images there, for the next runs. Empty it when the files of a dataset or their processing change. |
 | `--size` | `512` | Side of the training images in pixels, a divisor of 4096. |
@@ -39,10 +40,12 @@ python -m UNet.predict runs/acwe_512/best.keras --target acwe --figures 24
 | `--monitor` | `val_iou` | Validation quantity that selects `best.keras`: `val_iou`, `val_dice_coef` or `val_loss`. |
 | `--filters` | `64 128 256 512 1024` | Filters of each level of the U-Net, the last one being the bridge. |
 | `--res-block`, `--no-res-block` | residual blocks | |
-| `--run-dir` | `runs/<target>_c<confidence>_<size>`, or `runs/acwe_<size>` | Where the results go. |
+| `--run-dir` | `runs/<target>_c<confidence>_<size>`, with `_hmi` after the confidence for `--hmi`, or `runs/acwe_<size>` | Where the results go. |
 | `--gpu-memory` | none | GPU memory to reserve, in GB. Needed on the spark server, see below. |
 
 The inputs are the AIA 193 images, divided by their exposure time, cropped to their central 4096 x 4096 pixels (the grid of the HMI magnetograms, which holds the whole disk), averaged over blocks of pixels down to the training size, and scaled linearly from 0 to 2000 DN/s to the range 0 to 1. The targets are reduced in the same way. The training images are flipped at random.
+
+With `--hmi`, the input has a second channel, the HMI line-of-sight magnetogram of the same date in `CH_Datasets` (an image of 512 x 512 x 2 at the default size). It is already on the grid of the cropped AIA image, so it is only averaged down in the same way, then scaled linearly from -200 to 200 G to the range -1 to 1, with 0 outside of the disk. Fewer than 1 % of the disk pixels of any magnetogram exceed 200 G once averaged down to 512 pixels, and half of them are below 3 G. The magnetogram is not shifted to the time of the AIA image: the two are 3.6 minutes apart at the median, and 25 minutes at most but for one pair 63 minutes apart, in which the Sun rotates by 1 and 2.4 pixels of a 512 x 512 image at disk centre. Only the first convolution of the model changes. `UNet.predict` finds from the model whether it needs the magnetogram, and then draws it too.
 
 The loss and the quality metrics are in `UNet/losses.py`. They are those of the Surya coronal hole fine-tuning (`CHThresholdMetrics`, branch `downstream/ch_segment` of surya_workshop), so that the two models can be compared:
 
@@ -77,6 +80,8 @@ On the GPU of the spark server, with the default options, the first epoch takes 
 ### Comparing architectures and sets of targets
 
 `sh UNet/run_comparison.sh` trains the U-Net and the Res-UNet on the union and pruned SPoCA targets (confidence 0.8) and on the ACWE masks, with three seeds, and evaluates each run on its test set. The ACWE masks are used twice: with all their training images, and with 112 training and 23 validation images, as many as in the STRIDE sets, to separate the effect of the targets from that of their number. `python -m UNet.compare` then writes to `runs/comparison/figures` the test scores of all the runs (`scores.csv`, `summary.csv`), figures comparing the two architectures on each set of targets, the two STRIDE sets for each architecture and the ACWE masks with the STRIDE sets, and the test images with the target and the predictions of the two architectures side by side.
+
+The script then trains the two architectures again on the two STRIDE sets with the magnetogram as a second input channel (`--hmi`), everything else unchanged, and `UNet.compare` draws for each set of targets the scores with and without it (`inputs_<targets>.png`) and the test images with the four predictions (`segmentations/stride_hmi`).
 
 ### Other tools
 
