@@ -1,4 +1,4 @@
-"""Train a U-Net to segment coronal holes in AIA 193 images.
+"""Train a U-Net to segment coronal holes in AIA 193 images, alone or with HMI magnetograms.
 
 The training and validation sets are those of one set of targets (--target).
 Four are the kinds of targets of one selection of the STRIDE CH_Datasets
@@ -10,6 +10,9 @@ Four are the kinds of targets of one selection of the STRIDE CH_Datasets
     spoca          SPoCA alone
     acwe           ACWE masks, one per hour of four Carrington rotations (make_acwe_dataset.py)
 
+The input is the AIA 193 image. With --hmi, the HMI line-of-sight magnetogram
+of CH_Datasets is a second channel of it (UNet/data.py); the ACWE masks have none.
+
 The loss is a weighted sum of the binary cross-entropy and of the soft Dice
 loss (--bce-weight, --dice-weight), and the quality metrics are the IoU and
 the Dice coefficient of the thresholded prediction (UNet/losses.py).
@@ -20,6 +23,7 @@ history.png), and the options of the run with the number of images (config.json)
 
 Usage, from the repository root:
     python -m UNet.train [--target union] [--confidence 0.9] [--size 512] [--epochs 50]
+    python -m UNet.train --target spoca_pruned --confidence 0.8 --hmi
     python -m UNet.train --target acwe
 """
 
@@ -63,6 +67,7 @@ def plot_history(history, path):
 def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     data.add_target_arguments(parser)
+    parser.add_argument("--hmi", action="store_true", help="add the HMI magnetogram as a second input channel")
     parser.add_argument("--train-samples", type=int, help="train on that many samples only, evenly spread in time")
     parser.add_argument("--validation-samples", type=int, help="validate on that many samples only, likewise")
     parser.add_argument("--size", type=int, default=512, help="side of the training images, a divisor of 4096")
@@ -86,25 +91,33 @@ def main():
     )
     parser.add_argument("--res-block", action=argparse.BooleanOptionalAction, default=True, help="residual blocks")
     parser.add_argument("--seed", type=int, default=0)
-    parser.add_argument("--run-dir", type=Path, help="default: runs/<target>_c<confidence>_<size>, or runs/acwe_<size>")
+    parser.add_argument(
+        "--run-dir",
+        type=Path,
+        help="default: runs/<target>_c<confidence>_<size>, with _hmi after the confidence for --hmi, or runs/acwe_<size>",
+    )
     add_gpu_argument(parser)
     args = parser.parse_args()
+    if args.hmi and args.target == "acwe":
+        parser.error("--hmi needs one of the STRIDE targets: no magnetograms were paired with the ACWE masks")
 
     configure_gpu(args.gpu_memory)
     keras.utils.set_random_seed(args.seed)
 
-    run_dir = args.run_dir or Path("runs") / f"{data.target_name(args)}_{args.size}"
+    run_dir = args.run_dir or Path("runs") / f"{data.target_name(args)}{'_hmi' * args.hmi}_{args.size}"
     run_dir.mkdir(parents=True, exist_ok=True)
 
-    train_samples, train = data.split_dataset(args, "train", args.size, args.batch_size, True, args.train_samples)
+    train_samples, train = data.split_dataset(
+        args, "train", args.size, args.batch_size, True, args.train_samples, hmi=args.hmi
+    )
     validation_samples, validation = data.split_dataset(
-        args, "validation", args.size, args.batch_size, n_samples=args.validation_samples
+        args, "validation", args.size, args.batch_size, n_samples=args.validation_samples, hmi=args.hmi
     )
     print(f"{data.target_name(args)}: {len(train_samples)} training and {len(validation_samples)} validation samples")
     config = vars(args) | {"train_images": len(train_samples), "validation_images": len(validation_samples)}
     (run_dir / "config.json").write_text(json.dumps(config, default=str, indent=2))
 
-    unet = unet_model((args.size, args.size, 1), n_classes=1, filters=args.filters, res_block=args.res_block)
+    unet = unet_model((args.size, args.size, 1 + args.hmi), n_classes=1, filters=args.filters, res_block=args.res_block)
     unet.compile(
         optimizer=keras.optimizers.Adam(learning_rate=args.learning_rate),
         loss=losses.bce_dice_loss(args.bce_weight, args.dice_weight),

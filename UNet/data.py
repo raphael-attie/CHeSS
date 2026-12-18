@@ -1,14 +1,16 @@
 """Training data of the coronal hole segmentation models, as tf.data datasets.
 
 A dataset is described by a list of samples and a function that reads one
-sample at full resolution: an AIA 193 image in DN/s and a boolean coronal hole
-mask on the same 4096 x 4096 grid. ``stride_dataset`` gives both for the
-STRIDE ``CH_Datasets`` and ``acwe_dataset`` for the ACWE masks; another source
-of targets only needs its own function of that kind. ``make_dataset`` then
-does what is common to all of them: reduction to the training size, intensity
-scaling, caching, shuffling, augmentation and batching.
+sample at full resolution: its input channels and a boolean coronal hole mask,
+all on the same 4096 x 4096 grid. The first channel is an AIA 193 image in
+DN/s. The second one, optional, is the HMI line-of-sight magnetogram in gauss.
+``stride_dataset`` gives both for the STRIDE ``CH_Datasets`` and
+``acwe_dataset`` for the ACWE masks; another source of targets only needs its
+own function of that kind. ``make_dataset`` then does what is common to all of
+them: reduction to the training size, scaling, caching, shuffling,
+augmentation and batching.
 
-All the inputs are HelioCloud "level 2" AIA 193 images (README_CH_Datasets.md),
+All the inputs are HelioCloud "level 2" images (README_CH_Datasets.md),
 whatever the targets.
 """
 
@@ -31,6 +33,16 @@ HMI_CROP = (slice(452, 4548), slice(452, 4548))
 # same scaling for all images, without the logarithm used for display (CHESS_NMSU_report.pdf).
 # Fewer than 1 % of the disk pixels of any image of CH_Datasets, in active regions, are brighter.
 AIA_193_MAX = 2000.0
+
+# HMI magnetograms are scaled linearly from [-HMI_MAX, HMI_MAX] gauss to [-1, 1] and clipped.
+# By the same rule as for AIA: once averaged down to 512 pixels, fewer than 1 % of the disk
+# pixels of any magnetogram of CH_Datasets (confidence 0.8), in active regions, are stronger.
+# Half of the disk pixels are then below 3 G, which is 0.015, like the scaled AIA intensity
+# of a coronal hole.
+HMI_MAX = 200.0
+
+# Scale and lowest scaled value of each input channel, in the order of the channels.
+CHANNELS = ((AIA_193_MAX, 0), (HMI_MAX, -1))
 
 # Kinds of targets of CH_Datasets: column of index.csv naming the file, and the rule that turns
 # its values into a coronal hole mask (see README_CH_Datasets.md).
@@ -73,27 +85,42 @@ def read_aia(path):
         return hdul[1].data[HMI_CROP] / header["EXPTIME"], header
 
 
-def stride_dataset(dataset_dir, split, target):
+def read_hmi(path):
+    """Level 2 HMI magnetogram in gauss, with 0 outside of the solar disk (NaN in the file)."""
+    return np.nan_to_num(fits.getdata(path, 1))
+
+
+def stride_dataset(dataset_dir, split, target, hmi=False):
     """Samples of one split of a CH_Datasets selection, and the function that reads one.
 
     These targets are on the pixel grid and at the time of the AIA input, so no reprojection
     is needed. The AIA level 2 images are in DN and are divided by their exposure time.
 
+    The magnetogram is on the grid of the cropped AIA image. It is not shifted to the time of
+    the AIA image: 3.6 minutes away at the median, and 25 minutes at most but for one of 63
+    minutes, in which the Sun rotates by 4 and 10 arcsec at disk centre, that is 1 and 2.4
+    pixels of a 512 x 512 image.
+
     :param dataset_dir: directory of the selection, ``CH_Datasets/confidence_<c>``
     :param split: "train", "validation" or "test"
     :param target: one of STRIDE_TARGETS
-    :return: list of (name, AIA path, target path), and read(sample) -> (image in DN/s, boolean mask)
+    :param hmi: read the HMI magnetogram as a second input channel
+    :return: list of (name, AIA path, target path, HMI path), and
+             read(sample) -> ([image in DN/s, magnetogram in gauss if hmi], boolean mask)
     """
     column, is_coronal_hole = STRIDE_TARGETS[target]
     index = pd.read_csv(dataset_dir / "index.csv")
     index = index[index.split == split]
     names = index.filename.str.removesuffix("_ensemble_map.fits")
-    samples = [(name, dataset_dir / aia, dataset_dir / mask) for name, aia, mask in zip(names, index.aia_path, index[column])]
+    paths = (index.aia_path, index[column], index.hmi_path)
+    samples = [(name, *(dataset_dir / path for path in row)) for name, *row in zip(names, *paths)]
 
     def read(sample):
-        _, aia_path, target_path = sample
-        image, _ = read_aia(aia_path)
-        return image, is_coronal_hole(fits.getdata(target_path, 1)[HMI_CROP])
+        _, aia_path, target_path, hmi_path = sample
+        channels = [read_aia(aia_path)[0]]
+        if hmi:
+            channels.append(read_hmi(hmi_path))
+        return channels, is_coronal_hole(fits.getdata(target_path, 1)[HMI_CROP])
 
     return samples, read
 
@@ -130,7 +157,7 @@ def acwe_dataset(acwe_dir, split):
 
     :param acwe_dir: directory holding index.csv, written by make_acwe_dataset.py
     :param split: "train", "validation" or "test"
-    :return: list of (name, AIA path, mask path), and read(sample) -> (image in DN/s, boolean mask)
+    :return: list of (name, AIA path, mask path), and read(sample) -> ([image in DN/s], boolean mask)
     """
     index = pd.read_csv(acwe_dir / "index.csv", parse_dates=["mask_t_obs"])
     index = index[index.split == split]
@@ -143,7 +170,7 @@ def acwe_dataset(acwe_dir, split):
         with np.load(mask_path, allow_pickle=True) as npz:  # the header is a pickled dictionary
             mask_header, mask = npz["arr_0"].item(), npz["arr_2"]
         full_shape = (header["NAXIS2"], header["NAXIS1"])
-        return image, regrid_mask(mask, mask_header, header, full_shape)[HMI_CROP]
+        return [image], regrid_mask(mask, mask_header, header, full_shape)[HMI_CROP]
 
     return samples, read
 
@@ -163,31 +190,34 @@ def random_flip(image, mask):
     return pair[..., :-1], pair[..., -1:]
 
 
-def make_dataset(samples, read, size, batch_size, training=False, cache_file=None):
-    """Batches of (image, mask), both float32 of shape (size, size, 1), with values in [0, 1].
+def make_dataset(samples, read, size, batch_size, training=False, cache_file=None, channels=1):
+    """Batches of (image, mask), float32 of shapes (size, size, channels) and (size, size, 1).
+
+    The mask and the AIA channel are in [0, 1], the magnetogram channel in [-1, 1] (CHANNELS).
 
     Each sample is read and reduced once, then kept in memory or, with cache_file, in files
     that later runs read back. A training dataset is reshuffled and randomly flipped at every
     epoch; the others keep the order of the samples.
 
     :param samples: list of samples, as accepted by read
-    :param read: function reading one sample: read(sample) -> (image in DN/s, boolean mask)
+    :param read: function reading one sample: read(sample) -> (list of input channels, boolean mask)
     :param size: side of the square training images, a divisor of the size of the images read
     :param batch_size: number of samples per batch
     :param training: shuffle and augment
     :param cache_file: path prefix of the files keeping the reduced samples. They are not
                        updated when the samples or their processing change: give another path.
+    :param channels: number of input channels that read gives
     """
 
     def load(i):
-        image, mask = read(samples[i])
-        image = np.clip(bin_down(image, size) / AIA_193_MAX, 0, 1)
+        inputs, mask = read(samples[i])
+        inputs = [np.clip(bin_down(channel, size) / scale, low, 1) for channel, (scale, low) in zip(inputs, CHANNELS)]
         mask = bin_down(mask, size) >= 0.5
-        return image[..., None].astype(np.float32), mask[..., None].astype(np.float32)
+        return np.stack(inputs, axis=-1).astype(np.float32), mask[..., None].astype(np.float32)
 
     def tf_load(i):
         image, mask = tf.numpy_function(load, [i], [tf.float32, tf.float32])
-        image.set_shape([size, size, 1])
+        image.set_shape([size, size, channels])
         mask.set_shape([size, size, 1])
         return image, mask
 
@@ -199,20 +229,24 @@ def make_dataset(samples, read, size, batch_size, training=False, cache_file=Non
     return dataset.batch(batch_size).prefetch(tf.data.AUTOTUNE)
 
 
-def split_dataset(args, split, size, batch_size, training=False, n_samples=None):
+def split_dataset(args, split, size, batch_size, training=False, n_samples=None, hmi=False):
     """One split of the set of targets named by args (add_target_arguments), ready for Keras.
 
     :param n_samples: use only that many samples, evenly spread in time. Default: all.
-    :return: list of samples (name, AIA path, target path), and the dataset of make_dataset
+    :param hmi: add the HMI magnetogram as a second input channel. The ACWE masks have none.
+    :return: list of samples, each a tuple starting with its name, and the dataset of make_dataset
     """
     if args.target == "acwe":
+        if hmi:
+            raise ValueError("no HMI magnetograms were paired with the ACWE masks")
         samples, read = acwe_dataset(args.acwe_dir.expanduser(), split)
     else:
-        samples, read = stride_dataset(selection_dir(args), split, args.target)
+        samples, read = stride_dataset(selection_dir(args), split, args.target, hmi)
     if n_samples:
         samples = [samples[i] for i in np.linspace(0, len(samples) - 1, n_samples).round().astype(int)]
     cache_file = None
     if args.cache_dir:
         args.cache_dir.mkdir(parents=True, exist_ok=True)
-        cache_file = args.cache_dir / f"{target_name(args)}_{split}_{size}px_{len(samples)}"
-    return samples, make_dataset(samples, read, size, batch_size, training, cache_file)
+        inputs = "_hmi" if hmi else ""  # the files of the AIA images alone keep their names
+        cache_file = args.cache_dir / f"{target_name(args)}{inputs}_{split}_{size}px_{len(samples)}"
+    return samples, make_dataset(samples, read, size, batch_size, training, cache_file, channels=1 + hmi)

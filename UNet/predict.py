@@ -2,7 +2,8 @@
 
 For a sample of the split, a figure shows the AIA 193 image with the outlines
 of the target and of the prediction, next to the predicted probability of
-coronal hole. The output directory also gets:
+coronal hole, and the magnetogram when the model takes it as a second input
+channel (trained with --hmi). The output directory also gets:
 
     metrics.csv       for each image, the IoU and the Dice coefficient of the prediction
                       thresholded at 0.5 (UNet/losses.py), the F1 score of its outline and
@@ -38,6 +39,9 @@ import matplotlib.pyplot as plt  # noqa: E402
 from matplotlib.colors import LogNorm  # noqa: E402
 
 
+HMI_SHOWN = 30  # gauss: the magnetogram is drawn saturated beyond, to show the weak fields
+
+
 def draw(ax, image, mask, probability):
     """AIA 193 image with the outlines of the target (cyan) and of the prediction (red)."""
     ax.imshow(image, origin="lower", cmap="sdoaia193", norm=LogNorm(0.01, 1, clip=True))
@@ -48,9 +52,17 @@ def draw(ax, image, mask, probability):
 
 
 def plot(path, title, image, mask, probability):
-    fig, axes = plt.subplots(1, 2, figsize=(14, 7), constrained_layout=True)
-    draw(axes[0], image, mask, probability)
+    """Figure of one sample. image: its input channels, of shape (size, size, channels)."""
+    n_panels = 1 + image.shape[-1]
+    fig, axes = plt.subplots(1, n_panels, figsize=(7 * n_panels, 7), constrained_layout=True)
+    draw(axes[0], image[..., 0], mask, probability)
     axes[0].set_title("AIA 193 with the target (cyan) and the prediction (red)")
+    if n_panels == 3:
+        shown = HMI_SHOWN / data.HMI_MAX
+        axes[2].imshow(image[..., 1], origin="lower", cmap="gray", vmin=-shown, vmax=shown)
+        axes[2].contour(mask, [0.5], colors="cyan", linewidths=1)
+        axes[2].set_axis_off()
+        axes[2].set_title(f"HMI magnetogram within ±{HMI_SHOWN} G, and the target (cyan)")
     shown = axes[1].imshow(probability, origin="lower", cmap="gray", vmin=0, vmax=1)
     axes[1].contour(mask, [0.5], colors="cyan", linewidths=1)
     axes[1].set_axis_off()
@@ -76,11 +88,12 @@ def main():
     # compile=False: the training loss is not needed to predict.
     unet = keras.saving.load_model(args.model, compile=False)
     size = unet.input_shape[1]
-    samples, dataset = data.split_dataset(args, args.split, size, batch_size=4)
-    images, masks = (np.concatenate(batches)[..., 0] for batches in zip(*dataset.as_numpy_iterator()))
-    probabilities = unet.predict(images[..., None], batch_size=4, verbose=0)[..., 0]
-    masks, predicted = masks > 0.5, probabilities > 0.5
-    names = [name for name, _, _ in samples]
+    hmi = unet.input_shape[-1] == 2  # the model was trained with the magnetogram
+    samples, dataset = data.split_dataset(args, args.split, size, batch_size=4, hmi=hmi)
+    images, masks = (np.concatenate(batches) for batches in zip(*dataset.as_numpy_iterator()))
+    probabilities = unet.predict(images, batch_size=4, verbose=0)[..., 0]
+    masks, predicted = masks[..., 0] > 0.5, probabilities > 0.5
+    names = [sample[0] for sample in samples]
 
     ious, dices = (
         keras.ops.convert_to_numpy(metric(masks[..., None].astype("float32"), probabilities[..., None]))
