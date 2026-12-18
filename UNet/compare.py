@@ -14,7 +14,9 @@ and two tables: scores.csv, the test scores of every run, and summary.csv,
 their mean and standard deviation over the seeds.
 
 A figure of scores shows every seed as a dot and their mean as a bar. A point
-of a scatter plot is one test image, its IoU averaged over the seeds.
+of a scatter plot is one test image, its IoU averaged over the seeds. An image
+with no coronal hole in its target scores 1 when nothing is predicted and 0
+otherwise.
 
 Usage, from the repository root:
     python -m UNet.compare [runs/comparison]
@@ -127,15 +129,21 @@ def plot_scores(ax, groups, label_values=True):
 
 
 def plot_validation(ax, groups, steps=False):
-    """Validation IoU during training: mean over the seeds, and their range as a band."""
+    """Validation IoU during training.
+
+    Thin lines: every epoch of every seed. Thick line: the best value so far, which is the
+    one of the model that is kept, averaged over the seeds.
+    """
     for grp in groups:
         if not grp["runs"]:
             continue
         curves = np.array([run["history"].val_iou for run in grp["runs"]])
         x = np.arange(1, curves.shape[1] + 1) * (grp["runs"][0]["steps_per_epoch"] if steps else 1)
-        ax.fill_between(x, curves.min(axis=0), curves.max(axis=0), color=grp["colour"], alpha=0.18, linewidth=0)
-        ax.plot(x, curves.mean(axis=0), color=grp["colour"], lw=1.8, ls="--" if grp["hollow"] else "-", label=grp["label"])
-    ax.set(ylim=(0, 1), xlabel="Training steps (batches of 8 images)" if steps else "Epoch", ylabel="IoU on the validation set")
+        ax.plot(x, curves.T, color=grp["colour"], lw=0.6, alpha=0.4)
+        best = np.maximum.accumulate(curves, axis=1).mean(axis=0)
+        ax.plot(x, best, color=grp["colour"], lw=2, ls="--" if grp["hollow"] else "-", label=grp["label"])
+    ax.set(ylim=(0, 1), xlabel="Training steps (batches of 8 images)" if steps else "Epoch")
+    ax.set_ylabel("IoU on the validation set\n(thin: every epoch, thick: best so far)")
     ax.legend(loc="lower right")
 
 
@@ -143,7 +151,7 @@ def plot_pairs(ax, first, second):
     """IoU of each test image for two groups evaluated on the same images."""
     x, y = image_iou(first), image_iou(second)
     ax.plot([0, 1], [0, 1], color=MUTED, lw=0.8)
-    ax.plot(x, y, "o", ms=6, mfc=MUTED, mec="white", mew=1, alpha=0.9)
+    ax.plot(x, y, "o", ms=6, mfc=MUTED, mec="white", mew=1, alpha=0.9, clip_on=False, zorder=3)
     ax.set(xlim=(0, 1), ylim=(0, 1), aspect="equal", xlabel=f"IoU of a test image, {first['label']}", ylabel=f"IoU of a test image, {second['label']}")
     ax.text(0.03, 0.97, f"{second['label']} higher: {(y > x).sum()} of {len(x)} images", transform=ax.transAxes, va="top", color=MUTED)
 

@@ -41,8 +41,9 @@ from matplotlib.colors import LogNorm  # noqa: E402
 def draw(ax, image, mask, probability):
     """AIA 193 image with the outlines of the target (cyan) and of the prediction (red)."""
     ax.imshow(image, origin="lower", cmap="sdoaia193", norm=LogNorm(0.01, 1, clip=True))
-    ax.contour(probability, [0.5], colors="red", linewidths=1)
-    ax.contour(mask, [0.5], colors="cyan", linewidths=1)
+    # The thin prediction over the thick target: both show where they coincide.
+    ax.contour(mask, [0.5], colors="cyan", linewidths=1.8)
+    ax.contour(probability, [0.5], colors="red", linewidths=0.8)
     ax.set_axis_off()
 
 
