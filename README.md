@@ -82,9 +82,14 @@ On the GPU of the spark server, with the default options, the first epoch takes 
 
 ### Comparing architectures and sets of targets
 
-`sh UNet/run_comparison.sh` trains the U-Net and the Res-UNet on the union and pruned SPoCA targets (confidence 0.8) and on the ACWE masks, with three seeds, and evaluates each run on its test set. The ACWE masks are used twice: with all their training images, and with 112 training and 23 validation images, as many as in the STRIDE sets, to separate the effect of the targets from that of their number. `python -m UNet.compare` then writes to `runs/comparison/figures` the test scores of all the runs (`scores.csv`, `summary.csv`), figures comparing the two architectures on each set of targets, the two STRIDE sets for each architecture and the ACWE masks with the STRIDE sets, and the test images with the target and the predictions of the two architectures side by side.
+`sh UNet/run_comparison.sh` trains the U-Net and the Res-UNet with three seeds, all with standardized inputs (`--standardize`), and evaluates each run on its test set:
 
-The script then trains the two architectures again on the two STRIDE sets with standardized inputs (`--standardize`), first from the AIA 193 image alone, then with the magnetogram as a second input channel (`--hmi`), everything else unchanged. `UNet.compare` draws for each set of targets the scores with and without the magnetogram (`inputs_<targets>.png`), those of the AIA 193 image alone scaled from 0 to 1 and standardized (`scaling_<targets>.png`), and the test images with the four predictions of the standardized models (`segmentations/stride_hmi`).
+- on the union and pruned SPoCA targets (confidence 0.8), from the AIA 193 image alone and with the magnetogram as a second input channel (`--hmi`), everything else unchanged;
+- on the ACWE masks, twice: with all their training images, and with 112 training and 23 validation images, as many as in the STRIDE sets, to separate the effect of the targets from that of their number.
+
+`python -m UNet.compare` then writes to `runs/comparison/figures` the test scores of all the runs (`scores.csv`, `summary.csv`), figures comparing the two architectures on each set of targets (`architectures_<targets>.png`), the two STRIDE sets for each architecture (`targets_<architecture>.png`), the ACWE masks with the STRIDE sets (`acwe_vs_stride.png`) and the inputs with and without the magnetogram (`inputs_<targets>.png`), and the test images with the target and the predictions of the models side by side (`segmentations`).
+
+The first runs were made on AIA 193 images scaled from 0 to 1 and not standardized: both STRIDE sets with two seeds and the ACWE masks with one. The script keeps them, last, and `scaling_<targets>.png` compares them with the standardized runs.
 
 ### Other tools
 
