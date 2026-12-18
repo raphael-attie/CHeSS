@@ -58,7 +58,7 @@ The loss and the quality metrics are in `UNet/losses.py`. They are those of the 
 
 `UNet.train` writes the best model by the validation quantity of `--monitor` (`best.keras`), the loss, its two terms before weighting (`bce`, `dice_loss`) and the two metrics of every epoch (`history.csv`, `history.png`), and its options with the number of images (`config.json`).
 
-Both scripts also write `memory.json`, the most memory they used, in GB: `peak_ram_gb` is the resident memory of the process and `peak_gpu_gb` what TensorFlow used on the GPU, which the first does not include (also on the spark, where the two share the same memory). The GPU figure is what was used, not what `--gpu-memory` reserved, but it grows with that reservation: with more memory at hand, cuDNN picks faster convolution algorithms that need more of it. `UNet.compare` puts the four numbers in its tables (`train_peak_ram_gb`, `train_peak_gpu_gb`, `test_peak_ram_gb`, `test_peak_gpu_gb`).
+Both scripts also write `memory.json`, the most memory they used, in GB: `peak_ram_gb` is the resident memory of the process and `peak_gpu_gb` what TensorFlow used on the GPU, which the first does not include (also on the spark, where the two share the same memory). The GPU figure is what was used, not what `--gpu-memory` reserved, but it may depend on that reservation (not measured): with more memory at hand, cuDNN can pick faster convolution algorithms that need more of it. `UNet.compare` puts the four numbers in its tables (`train_peak_ram_gb`, `train_peak_gpu_gb`, `test_peak_ram_gb`, `test_peak_gpu_gb`).
 
 `UNet.predict` evaluates a saved model on one split. It writes one figure per image (or `--figures N` of them), with the outlines of the target and of the prediction, and:
 
