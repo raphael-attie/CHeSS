@@ -11,6 +11,12 @@ def conv_block(inputs, n_filters, ksize=3, kinit='HeNormal', activation=True, ba
     """
     Block of convolution with optional BN and activation
     see unet_model() for description of full input list
+
+    With ksize=1 and no activation, it is the shortcut of a residual block: a projection of the inputs
+    of the block to its number of filters. Its batch normalization puts it on the scale of the branch
+    of 3x3 convolutions it is added to, which ends with one too. Without it, the shortcut had 3 to 12
+    times the RMS of that branch at every addition of the trained models, which made of the Res-UNet
+    mostly a chain of 1x1 convolutions.
     """
     x = layers.Conv2D(n_filters, ksize, padding='same', kernel_initializer=kinit)(inputs)
     if batch_norm:
@@ -32,7 +38,7 @@ def contracting_miniblock(inputs, n_filters, ksize=3, kinit='HeNormal',
 
     if res_block:
         x = conv_block(x, n_filters, ksize=ksize, kinit=kinit, batch_norm=batch_norm, activation=False)
-        res = layers.Conv2D(n_filters, (1, 1), strides=(1, 1), padding='same', kernel_initializer=kinit)(inputs)
+        res = conv_block(inputs, n_filters, ksize=1, kinit=kinit, batch_norm=batch_norm, activation=False)
         x = layers.Add()([x, res])
         x = layers.Activation('relu')(x)
     else:
@@ -71,7 +77,7 @@ def expanding_miniblock(inputs, skip_connection,
     conv = conv_block(merge, n_filters, ksize=ksize, kinit=kinit, activation=activation, batch_norm=batch_norm)
     if res_block:
         conv = conv_block(conv, n_filters, ksize=ksize, kinit=kinit, batch_norm=batch_norm, activation=False)
-        res = layers.Conv2D(n_filters, (1, 1), strides=(1, 1), padding='same', kernel_initializer=kinit)(merge)
+        res = conv_block(merge, n_filters, ksize=1, kinit=kinit, batch_norm=batch_norm, activation=False)
         conv = layers.Add()([res, conv])
         conv = layers.Activation('relu')(conv)
     else:
