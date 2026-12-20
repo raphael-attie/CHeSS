@@ -63,11 +63,11 @@ def split_of(rotation, rank):
     return next(name for name, end in SPLIT_STRETCHES[rotation] if rank < end)
 
 
-def download(mask_time, cache_dir):
-    """The level 2 image closest to a mask (path, address, header), or None if none is good."""
+def download(mask_time, cache_dir, product=AIA):
+    """The level 2 image closest to a time (path, address, header), or None if none is good."""
     for attempt in range(5):  # the bucket resets a connection now and then
         try:
-            return get_file(AIA, mask_time, cache_dir)
+            return get_file(product, mask_time, cache_dir)
         except RuntimeError as error:
             print(f"Left out: {error}")
             return None
