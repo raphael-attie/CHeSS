@@ -11,14 +11,13 @@ def conv_block(inputs, n_filters, ksize=3, kinit='HeNormal', activation=True, ba
     """
     Block of convolution with optional BN and activation
     see unet_model() for description of full input list
-
-    With ksize=1 and no activation, it is the shortcut of a residual block: a projection of the inputs
-    of the block to its number of filters. Its batch normalization puts it on the scale of the branch
-    of 3x3 convolutions it is added to, which ends with one too. Without it, the shortcut had 3 to 12
-    times the RMS of that branch at every addition of the trained models, which made of the Res-UNet
-    mostly a chain of 1x1 convolutions.
     """
     x = layers.Conv2D(n_filters, ksize, padding='same', kernel_initializer=kinit)(inputs)
+    return normalize_activate(x, batch_norm=batch_norm, activation=activation)
+
+
+def normalize_activate(x, batch_norm=True, activation=True):
+    """Optional BN and activation: after a convolution in the U-Net, before it in a residual block."""
     if batch_norm:
         x = layers.BatchNormalization(momentum=BN_MOMENTUM)(x)
     if activation:
@@ -26,22 +25,44 @@ def conv_block(inputs, n_filters, ksize=3, kinit='HeNormal', activation=True, ba
     return x
 
 
-def contracting_miniblock(inputs, n_filters, ksize=3, kinit='HeNormal',
-                          batch_norm=True, max_pooling=True, res_block=False, dropout=0):
+def residual_block(inputs, n_filters, ksize=3, kinit='HeNormal', batch_norm=True, pre_activation=True):
     """
-    Elementary block of the encoder. Can set the number of convolution blocks before max pooling with `n_layers`.
-    Can toggle BN, max pooling, activation, res block.
+    Residual unit of ResUNet (Zhang et al. 2018, arXiv:1711.10684), with the full pre-activation of
+    He et al. 2016 (arXiv:1603.05027): BN - ReLU - conv - BN - ReLU - conv, added to a shortcut.
+    Nothing follows the addition, so the sums of the successive units are linked by their shortcuts
+    alone, and each unit starts by normalizing what it gets.
+
+    The number of filters changes in every unit of this model, so the shortcut is always a projection:
+    a 1x1 convolution of the inputs of the unit, followed by a batch normalization. That one puts the
+    shortcut on the scale of the other branch. Without it, the shortcut had 3 to 12 times the RMS of
+    the branch at every addition of the trained models, which made of the Res-UNet mostly a chain of
+    1x1 convolutions.
+
+    :param pre_activation: set it to False for the unit that takes the image, which is not to be
+                        rectified: that unit is conv - BN - ReLU - conv.
     see unet_model() for description of full input list
     """
     x = inputs
+    if pre_activation:
+        x = normalize_activate(x, batch_norm=batch_norm)
     x = conv_block(x, n_filters, ksize=ksize, kinit=kinit, batch_norm=batch_norm, activation=True)
+    x = layers.Conv2D(n_filters, ksize, padding='same', kernel_initializer=kinit)(x)
+    shortcut = conv_block(inputs, n_filters, ksize=1, kinit=kinit, batch_norm=batch_norm, activation=False)
+    return layers.Add()([x, shortcut])
 
+
+def contracting_miniblock(inputs, n_filters, ksize=3, kinit='HeNormal',
+                          batch_norm=True, max_pooling=True, res_block=False, dropout=0, pre_activation=True):
+    """
+    Elementary block of the encoder: two convolution blocks, or one residual block, before max pooling.
+    Can toggle BN, max pooling, res block.
+    see unet_model() and residual_block() for description of full input list
+    """
     if res_block:
-        x = conv_block(x, n_filters, ksize=ksize, kinit=kinit, batch_norm=batch_norm, activation=False)
-        res = conv_block(inputs, n_filters, ksize=1, kinit=kinit, batch_norm=batch_norm, activation=False)
-        x = layers.Add()([x, res])
-        x = layers.Activation('relu')(x)
+        x = residual_block(inputs, n_filters, ksize=ksize, kinit=kinit, batch_norm=batch_norm,
+                           pre_activation=pre_activation)
     else:
+        x = conv_block(inputs, n_filters, ksize=ksize, kinit=kinit, batch_norm=batch_norm, activation=True)
         x = conv_block(x, n_filters, ksize=ksize, kinit=kinit, batch_norm=batch_norm, activation=True)
     if dropout > 0:
         x = layers.Dropout(dropout)(x)
@@ -73,17 +94,11 @@ def expanding_miniblock(inputs, skip_connection,
         up = layers.Conv2D(n_filters, kernel_size=2, padding='same', kernel_initializer=kinit)(up)
     # Merge the skip connection from previous block to prevent information loss (cropping if needed)
     merge = layers.concatenate([up, skip_connection], axis=3)
+    if res_block:
+        return residual_block(merge, n_filters, ksize=ksize, kinit=kinit, batch_norm=batch_norm)
     # Add 2 Conv layers with relu activation and HeNormal initialization
     conv = conv_block(merge, n_filters, ksize=ksize, kinit=kinit, activation=activation, batch_norm=batch_norm)
-    if res_block:
-        conv = conv_block(conv, n_filters, ksize=ksize, kinit=kinit, batch_norm=batch_norm, activation=False)
-        res = conv_block(merge, n_filters, ksize=1, kinit=kinit, batch_norm=batch_norm, activation=False)
-        conv = layers.Add()([res, conv])
-        conv = layers.Activation('relu')(conv)
-    else:
-        conv = conv_block(conv, n_filters, ksize=ksize, kinit=kinit, batch_norm=batch_norm, activation=True)
-
-    return conv
+    return conv_block(conv, n_filters, ksize=ksize, kinit=kinit, batch_norm=batch_norm, activation=True)
 
 
 def unet_model(input_shape, n_classes, filters,
@@ -108,7 +123,8 @@ def unet_model(input_shape, n_classes, filters,
     :param max_pools: tuple of True/False to enable/disable max pooling in encoder block. You must have as many
                         elements as in the layer_filters. Default: all but the last one, the bridge.
     :param kinit: kernel initializer
-    :param res_block: toggle the use of a ResNet block
+    :param res_block: replace the two convolution blocks of each level, in the encoder, the bridge and the
+                        decoder, by one residual block of as many convolutions. See residual_block().
     :param transpose_conv: determines whether you upsample with transpose convolution or with UpSampling2D + convolution
     :param final_activation: output layer activation function
     :param dropout: tuple of dropout rates, one per mini block of the encoder. Default: no dropout.
@@ -130,10 +146,10 @@ def unet_model(input_shape, n_classes, filters,
     if input_statistics is not None:
         centres, spreads = zip(*input_statistics)
         x[0] = layers.Normalization(mean=centres, variance=[spread ** 2 for spread in spreads])(inputs)
-    for nf, mp, do in zip(filters, max_pools, dropout):
+    for level, (nf, mp, do) in enumerate(zip(filters, max_pools, dropout)):
         x = contracting_miniblock(x[0], n_filters=nf, ksize=ksize, kinit=kinit,
                                   batch_norm=batch_norm, max_pooling=mp, res_block=res_block,
-                                  dropout=do)
+                                  dropout=do, pre_activation=level > 0)
         skips.append(x[1])
 
     # Exanding branch: decoder stacks the upsampling mini blocks with decreasing nb of filters.
@@ -145,6 +161,9 @@ def unet_model(input_shape, n_classes, filters,
         x = expanding_miniblock(x, skip, n_filters=nf, ksize=ksize, kinit=kinit, batch_norm=batch_norm,
                                 transpose_conv=transpose_conv, res_block=res_block)
 
+    if res_block:
+        # The last residual block ends with an addition: normalize and rectify it as a next block would.
+        x = normalize_activate(x, batch_norm=batch_norm)
     # This layer is present in the original implementation. On RGB people images, turned out to give much
     # less accuracy. Removing for now, but may need some testing on the medical imagery samples, closer to sun-like images
     # if not res_block:

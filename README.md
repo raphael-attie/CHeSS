@@ -40,7 +40,7 @@ python -m UNet.predict runs/acwe_512/best.keras --target acwe --figures 24
 | `--bce-weight`, `--dice-weight` | `1`, `1` | Weights of the binary cross-entropy and of the soft Dice loss in the loss. A weight of 0 removes a term. |
 | `--monitor` | `val_iou` | Validation quantity that selects `best.keras`: `val_iou`, `val_dice_coef` or `val_loss`. |
 | `--filters` | `64 128 256 512 1024` | Filters of each level of the U-Net, the last one being the bridge. |
-| `--res-block`, `--no-res-block` | residual blocks | |
+| `--res-block`, `--no-res-block` | residual blocks | Res-UNet or U-Net. With residual blocks, the two convolutions of each level (encoder, bridge and decoder) form one residual unit with pre-activation, as in ResUNet ([Zhang et al. 2018](https://arxiv.org/abs/1711.10684)): BN, ReLU, convolution, twice, added to a 1x1 convolution of the inputs of the unit followed by a batch normalization (`residual_block` in `UNet/model.py`). |
 | `--run-dir` | `runs/<target>_c<confidence>_<size>`, or `runs/acwe_<size>`, with `_hmi` and `_std` before the size for `--hmi` and `--standardize` | Where the results go. |
 | `--gpu-memory` | none | GPU memory to reserve, in GB. Needed on the spark server, see below. |
 
