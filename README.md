@@ -91,6 +91,8 @@ On the GPU of the spark server, with the default options, the first epoch takes 
 
 `python -m UNet.compare` then writes to `runs/comparison/figures` the test scores of all the runs (`scores.csv`, `summary.csv`), figures comparing the two architectures on each set of targets (`architectures_<targets>.png`), the two STRIDE sets for each architecture (`targets_<architecture>.png`), the ACWE masks with the STRIDE sets (`acwe_vs_stride.png`) and the inputs with and without the magnetogram (`inputs_<targets>.png`), and the test images with the target and the predictions of the models side by side (`segmentations`).
 
+The Res-UNet runs now in `runs/comparison` were trained with the residual blocks of commit `8358ab2`: no batch normalization on the shortcut, and the ReLU after the addition. In these models the shortcut has 3 to 12 times the RMS of the branch of 3x3 convolutions at every addition. The blocks were corrected after these runs (see `--res-block` above), and no model has been trained with the new ones yet. The script skips a run that is already evaluated, so training the new Res-UNet needs other run names or the old runs moved away.
+
 The first runs were made on AIA 193 images scaled from 0 to 1 and not standardized: both STRIDE sets with two seeds and the ACWE masks with one. The script keeps them, last, and `scaling_<targets>.png` compares them with the standardized runs.
 
 ### Other tools
