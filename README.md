@@ -119,6 +119,9 @@ community methods and compared with their counts by eye (the docstring of the sc
     python -m UNet.community runs/comparison/*_std_*/best.keras       # predictions of each model
     python filament_test.py runs/community/predictions                # tables and figures in runs/community
 
+The Surya maps of the 29 dates come from `make_surya_community.py`, which writes their inputs in the
+layout of `make_surya_dataset.py` (run on the wsl server), and from `predict_ch.py` of `surya_workshop`.
+
 ### Other tools
 
 Images from Helioviewer are downloaded with hvpy (https://hvpy.readthedocs.io/en/latest/), the Python wrapper of the Helioviewer API.
