@@ -11,6 +11,8 @@ The Claude Doc exports its title as "Heading 1" and its sections as "Heading 2" 
   Deeper headings stay bold and are not numbered;
 - starts the "References" section on a new page and leaves its heading without a number,
   so that the pages of the report proper are easy to count;
+- does the same for the appendix (from a level-1 heading that begins with "Appendix"), leaves all its
+  headings without numbers and sets its pictures, pages of reports, as large as a page allows;
 - sets the text of the tables in 10 points;
 - centres the pictures and sets them 5.7 inches wide, and at most 3.5 inches tall.
 
@@ -81,13 +83,16 @@ def numbering_level(level):
 
 PICTURE_WIDTH = int(5.7 * 914400)  # EMU
 MAX_PICTURE_HEIGHT = int(3.5 * 914400)
+# Pages of the reports of the appendix: one per page, as large as the page allows.
+PAGE_WIDTH = int(6.5 * 914400)
+MAX_PAGE_HEIGHT = int(8.0 * 914400)
 
 
-def format_picture(match):
-    """One paragraph that holds a picture: centred, 5.7 inches wide and at most 3.5 inches tall."""
+def format_picture(match, width_limit=PICTURE_WIDTH, height_limit=MAX_PICTURE_HEIGHT):
+    """One paragraph that holds a picture: centred, 5.7 inches wide and at most 3.5 inches tall by default."""
     paragraph = match.group(0)
     width, height = map(int, re.search(r'<wp:extent cx="(\d+)" cy="(\d+)"', paragraph).groups())
-    scale = min(PICTURE_WIDTH / width, MAX_PICTURE_HEIGHT / height, 1)
+    scale = min(width_limit / width, height_limit / height, 1)
     paragraph = re.sub(
         r'(<(?:wp:extent|a:ext) cx=")(\d+)(" cy=")(\d+)"',
         lambda m: f'{m.group(1)}{round(int(m.group(2)) * scale)}{m.group(3)}{round(int(m.group(4)) * scale)}"',
@@ -97,6 +102,23 @@ def format_picture(match):
     if "<w:pPr>" in paragraph:
         return paragraph.replace("</w:pPr>", centred + "</w:pPr>", 1)
     return paragraph.replace("<w:p>", f"<w:p><w:pPr>{centred}</w:pPr>", 1)
+
+
+def format_appendix(xml):
+    """The appendix: its headings without numbers, the first on a new page, and its pictures, pages of
+    reports, as large as a page allows."""
+    xml = re.sub(
+        r'<w:pStyle w:val="Heading(\d)"/>',
+        lambda m: m.group(0) + ("<w:pageBreakBefore/>" if m.group(1) == "1" else "")
+        + '<w:numPr><w:ilvl w:val="0"/><w:numId w:val="0"/></w:numPr>',
+        xml,
+    )
+    return re.sub(
+        r"<w:p>(?:(?!</w:p>).)*?<w:drawing>.*?</w:p>",
+        lambda m: format_picture(m, PAGE_WIDTH, MAX_PAGE_HEIGHT),
+        xml,
+        flags=re.S,
+    )
 
 
 def format_references_heading(match):
@@ -116,8 +138,12 @@ def format_document(xml):
         return '<w:pStyle w:val="Title"/>' if level == 1 else f'<w:pStyle w:val="Heading{level - 1}"/>'
 
     xml = re.sub(r'<w:pStyle w:val="Heading(\d)"/>', move_up, xml)
-    xml = re.sub(r"<w:p>(?:(?!</w:p>).)*?<w:t[^>]*>References</w:t>.*?</w:p>", format_references_heading, xml, flags=re.S)
-    return re.sub(r"<w:p>(?:(?!</w:p>).)*?<w:drawing>.*?</w:p>", format_picture, xml, flags=re.S)
+    # The appendix starts at the first level-1 heading that begins with "Appendix".
+    appendix = re.search(r'<w:p>(?:(?!</w:p>).)*?<w:pStyle w:val="Heading1"/>(?:(?!</w:p>).)*?<w:t[^>]*>Appendix', xml, re.S)
+    body, appendix = (xml[: appendix.start()], xml[appendix.start():]) if appendix else (xml, "")
+    body = re.sub(r"<w:p>(?:(?!</w:p>).)*?<w:t[^>]*>References</w:t>.*?</w:p>", format_references_heading, body, flags=re.S)
+    body = re.sub(r"<w:p>(?:(?!</w:p>).)*?<w:drawing>.*?</w:p>", format_picture, body, flags=re.S)
+    return body + format_appendix(appendix)
 
 
 def format_styles(xml, num_id):
