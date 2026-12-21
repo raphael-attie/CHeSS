@@ -1,10 +1,52 @@
-from keras import Model, layers
+import numpy as np
+from keras import Model, layers, ops, saving
 
 # Momentum of the moving averages that batch normalization uses outside of training. With the
 # Keras default of 0.99 they need hundreds of steps to settle, that is tens of epochs of the
 # CH_Datasets (about 10 steps per epoch): until then the validation metrics stay near zero while
 # the training metrics improve.
 BN_MOMENTUM = 0.9
+
+
+@saving.register_keras_serializable(package="CHeSS")
+class DiskStandardization(layers.Layer):
+    """Standardizes the first input channel (AIA 193) of each image with the statistics of its own disk.
+
+    The median and the robust standard deviation (1.4826 times the median absolute deviation) are
+    those of the pixels of the image within disk_radius of its centre, in units of half its side:
+    0.875, 224 pixels at 512 x 512, keeps the inner 92 to 95 % of the solar radius, whatever the
+    distance to the Sun. The other channels are standardized with fixed statistics, as by
+    layers.Normalization.
+
+    :param others: (centre, spread) of each channel after the first
+    :param disk_radius: radius of the disk used for the statistics, in units of half the image side
+    """
+
+    def __init__(self, others=(), disk_radius=0.875, **kwargs):
+        super().__init__(**kwargs)
+        self.others = [tuple(float(v) for v in pair) for pair in others]
+        self.disk_radius = disk_radius
+
+    def build(self, input_shape):
+        height, width = input_shape[1], input_shape[2]
+        y, x = np.indices((height, width))
+        radius = np.hypot(y - (height - 1) / 2, x - (width - 1) / 2)
+        self.disk = np.flatnonzero(radius < self.disk_radius * min(height, width) / 2).astype("int32")
+
+    def call(self, inputs):
+        first = inputs[..., 0]
+        pixels = ops.take(ops.reshape(first, (ops.shape(first)[0], -1)), self.disk, axis=1)
+        middle = self.disk.size // 2
+        median = ops.sort(pixels, axis=-1)[:, middle]
+        mad = ops.sort(ops.abs(pixels - median[:, None]), axis=-1)[:, middle]
+        spread = ops.maximum(1.4826 * mad, 1e-6)
+        channels = [(first - median[:, None, None]) / spread[:, None, None]]
+        for k, (centre, other_spread) in enumerate(self.others, start=1):
+            channels.append((inputs[..., k] - centre) / other_spread)
+        return ops.stack(channels, axis=-1)
+
+    def get_config(self):
+        return super().get_config() | {"others": self.others, "disk_radius": self.disk_radius}
 
 
 def conv_block(inputs, n_filters, ksize=3, kinit='HeNormal', activation=True, batch_norm=True):
@@ -104,7 +146,7 @@ def expanding_miniblock(inputs, skip_connection,
 def unet_model(input_shape, n_classes, filters,
                ksize=3, batch_norm=True, max_pools=None,
                kinit='HeNormal', res_block=False, transpose_conv=False, final_activation='sigmoid',
-               dropout=None, input_statistics=None):
+               dropout=None, input_statistics=None, per_image=False):
 
     """
     Creates the U-Net model made of:
@@ -131,6 +173,8 @@ def unet_model(input_shape, n_classes, filters,
     :param input_statistics: (centre, spread) of each input channel. The first layer then subtracts its centre
                         from each channel and divides it by its spread. These constants are saved with the
                         model, which takes the same inputs as without them. Default: inputs used as they are.
+    :param per_image: standardize the first channel (AIA 193) of each image with the statistics of its own disk
+                        instead (DiskStandardization), the others with input_statistics.
     """
 
     if max_pools is None:
@@ -145,7 +189,10 @@ def unet_model(input_shape, n_classes, filters,
     x = [inputs, 0]
     if input_statistics is not None:
         centres, spreads = zip(*input_statistics)
-        x[0] = layers.Normalization(mean=centres, variance=[spread ** 2 for spread in spreads])(inputs)
+        if per_image:
+            x[0] = DiskStandardization(others=input_statistics[1:])(inputs)
+        else:
+            x[0] = layers.Normalization(mean=centres, variance=[spread ** 2 for spread in spreads])(inputs)
     for level, (nf, mp, do) in enumerate(zip(filters, max_pools, dropout)):
         x = contracting_miniblock(x[0], n_filters=nf, ksize=ksize, kinit=kinit,
                                   batch_norm=batch_norm, max_pooling=mp, res_block=res_block,

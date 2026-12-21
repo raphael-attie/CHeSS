@@ -19,6 +19,7 @@ import keras
 import numpy as np
 
 from make_community_dataset import DEFAULT_COMMUNITY_DIR
+from UNet import model  # noqa: F401 (registers the layers that the saved models use)
 from UNet.gpu import add_gpu_argument, configure_gpu
 
 

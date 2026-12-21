@@ -33,6 +33,7 @@ import sunpy.visualization.colormaps  # noqa: F401 (registers the sdoaia193 colo
 
 from make_stride_datasets import SPLITS
 from UNet import data, losses, scores
+from UNet import model  # noqa: F401 (registers the layers that the saved models use)
 from UNet.gpu import add_gpu_argument, configure_gpu, save_peak_memory
 
 matplotlib.use("Agg")
