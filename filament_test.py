@@ -64,7 +64,7 @@ TARGETS = {"union": "union", "spoca_pruned": "pruned SPoCA", "acwe112": "ACWE, 1
 NETWORKS = {
     "unet": "U-Net",
     "resunet": "Res-UNet, first version",
-    "resunet_fixed": "Res-UNet, corrected",
+    "resunet_fixed": "Res-UNet",
     "surya": "Surya, tuned",
     "surya_first": "Surya, first settings",
 }

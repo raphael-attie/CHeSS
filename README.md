@@ -95,6 +95,19 @@ The Res-UNet runs now in `runs/comparison` were trained with the residual blocks
 
 The first runs were made on AIA 193 images scaled from 0 to 1 and not standardized: both STRIDE sets with two seeds and the ACWE masks with one. The script keeps them, last, and `scaling_<targets>.png` compares them with the standardized runs.
 
+### Filaments taken for coronal holes
+
+`filament_test.py` counts, for each trained model, how many of the 71 filaments named by hand in the
+community dataset (`~/data/CHESS/community_dataset`, Reiss et al. 2024, ApJS 271, 6) are segmented as
+coronal holes, and how many of its 86 named coronal holes are found. The names have no outline:
+`community_labels.csv` holds where each one is written, and a feature counts as segmented when a map
+has coronal hole pixels within 120 arcsec of its name. The same rule is applied to the maps of the
+community methods and compared with their counts by eye (the docstring of the script has the details).
+
+    python make_community_dataset.py                                  # level 2 inputs of the 29 dates
+    python -m UNet.community runs/comparison/*_std_*/best.keras       # predictions of each model
+    python filament_test.py runs/community/predictions                # tables and figures in runs/community
+
 ### Other tools
 
 Images from Helioviewer are downloaded with hvpy (https://hvpy.readthedocs.io/en/latest/), the Python wrapper of the Helioviewer API.
