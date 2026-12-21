@@ -14,7 +14,7 @@ The Claude Doc exports its title as "Heading 1" and its sections as "Heading 2" 
 - does the same for the appendix (from a level-1 heading that begins with "Appendix"), leaves all its
   headings without numbers and sets its pictures, pages of reports, as large as a page allows;
 - sets the text of the tables in 10 points;
-- centres the pictures and sets them 5.7 inches wide, and at most 3.5 inches tall.
+- centres the pictures and sets them the full width of the text (6.5 inches), at most 8 inches tall.
 
 Usage: python runs/final_report/format_docx.py <export> <output.docx>
 
@@ -81,18 +81,18 @@ def numbering_level(level):
     )
 
 
-PICTURE_WIDTH = int(5.7 * 914400)  # EMU
-MAX_PICTURE_HEIGHT = int(3.5 * 914400)
-# Pages of the reports of the appendix: one per page, as large as the page allows.
-PAGE_WIDTH = int(6.5 * 914400)
+# Every picture, figures and the pages of the reports of the appendix, as large as the page allows:
+# the full width between the margins, unless that would make it taller than the page.
+PAGE_WIDTH = int(6.5 * 914400)  # EMU
 MAX_PAGE_HEIGHT = int(8.0 * 914400)
+PICTURE_WIDTH, MAX_PICTURE_HEIGHT = PAGE_WIDTH, MAX_PAGE_HEIGHT
 
 
 def format_picture(match, width_limit=PICTURE_WIDTH, height_limit=MAX_PICTURE_HEIGHT):
-    """One paragraph that holds a picture: centred, 5.7 inches wide and at most 3.5 inches tall by default."""
+    """One paragraph that holds a picture: centred, the full width of the text, at most 8 inches tall."""
     paragraph = match.group(0)
     width, height = map(int, re.search(r'<wp:extent cx="(\d+)" cy="(\d+)"', paragraph).groups())
-    scale = min(width_limit / width, height_limit / height, 1)
+    scale = min(width_limit / width, height_limit / height)
     paragraph = re.sub(
         r'(<(?:wp:extent|a:ext) cx=")(\d+)(" cy=")(\d+)"',
         lambda m: f'{m.group(1)}{round(int(m.group(2)) * scale)}{m.group(3)}{round(int(m.group(4)) * scale)}"',
