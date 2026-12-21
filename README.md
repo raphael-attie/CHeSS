@@ -95,6 +95,17 @@ The Res-UNet runs now in `runs/comparison` were trained with the residual blocks
 
 The first runs were made on AIA 193 images scaled from 0 to 1 and not standardized: both STRIDE sets with two seeds and the ACWE masks with one. The script keeps them, last, and `scaling_<targets>.png` compares them with the standardized runs.
 
+### Comparing with Surya
+
+The Surya foundation model is fine-tuned on the same targets with the code of the `surya_workshop` repository (branch `downstream/ch_segment`, scripts `train_ch.py`, `predict_ch.py` and `run_chess.sh` in `downstream_apps/test`). Two scripts of this repository connect the two:
+
+- `python make_surya_dataset.py` pairs every target with the SuryaBench stack closest in time (`s3://nasa-surya-bench`, 13 channels of 4096 x 4096 pixels, 0.6 GB each) and writes the masks on the grid of the stacks, with the tables that the Surya data loader reads, to `~/data/CHESS/Surya_targets`. The samples and the sets are those of `UNet/data.py`. `--list-only` writes only the list of the stacks to download.
+- `python -m UNet.score predictions.npz --target <target> --confidence <c>` scores the probabilities that `predict_ch.py` gives on the grid of the U-Net, with the targets and the code of `UNet.predict`. On the predictions of a U-Net run it gives back the scores of that run.
+
+The stacks are not on the grid of the AIA level 1.5 images. The solar disk always has the same radius in pixels, so the plate scale follows the distance to the Sun (`0.6 * RSUN_OBS / 976` arcsec per pixel, from 0.580 in July to 0.600 in January), and the image was resized about its corner, so the disk centre moves along the diagonal from pixel 1977 to pixel 2046. `make_surya_dataset.py` fits the scale and the centre of each stack against the HelioCloud level 2 image (correlation above 0.996). A mask sent to the Surya grid and back to the grid of the U-Net keeps an IoU of 0.99 with the target of the U-Net.
+
+A target is used with the stack closest to its AIA image, at most 6 minutes away when no stack is missing, and nothing is shifted in time. A target further than 20 minutes from any stack is left out (one training map of the confidence 0.8 selection, 2011-10-05).
+
 ### Filaments taken for coronal holes
 
 `filament_test.py` counts, for each trained model, how many of the 71 filaments named by hand in the
@@ -130,6 +141,16 @@ micromamba create -p .venv-gpu -c main --override-channels python=3.13 "tensorfl
 ```
 
 The memory of the spark is shared between CPU and GPU, so stop other large jobs (an LLM server, for example) before training. TensorFlow takes as GPU memory only what `free -g` shows as `free`, not what it shows as `available`: the memory holding files cached by the system is left out, and it can be most of the memory. A training run then fails with an out-of-memory error. Give `UNet.train` and `UNet.predict` the option `--gpu-memory`, for example `--gpu-memory 32`: that amount is reserved at the start, and the system drops cached files to provide it.
+
+#### On the wsl server (Ubuntu under WSL2, x86_64, two Quadro RTX 8000)
+
+`uv sync` gives a GPU environment there: on Linux x86_64 the project depends on `tensorflow[and-cuda]`, which brings the CUDA libraries from PyPI. Three things differ from the other machines:
+
+- Set `TF_GPU_ALLOCATOR=cuda_malloc_async` for every TensorFlow program. With the default allocator, large GPU allocations fail with an out-of-memory error although the memory is free, with or without `--gpu-memory`. The GPU peak of `memory.json` is then wrong (it can exceed the memory of the card).
+- Choose a GPU with `CUDA_VISIBLE_DEVICES=0` or `1`; otherwise TensorFlow takes both.
+- `nvidia-smi` is at `/usr/lib/wsl/lib/nvidia-smi`. `glymurrc` points to the system OpenJPEG and is marked `skip-worktree`, as on the spark.
+
+For example: `TF_GPU_ALLOCATOR=cuda_malloc_async CUDA_VISIBLE_DEVICES=0 .venv/bin/python -m UNet.train --target union --confidence 0.8 --standardize --cache-dir runs/cache`, about 17 s per epoch.
 
 ## Authors: 
 - Dr. Raphael Attie @ NASA/GSFC & George Mason University
