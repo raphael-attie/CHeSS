@@ -29,6 +29,7 @@ Written to ``--output-dir``:
     summary.csv        the same, averaged over the seeds of each kind of model
     calibration.csv    the rule against the eye, for the community methods
     figures/<date>.png the images that have filaments, with the outlines of the predictions
+    overview.png       filaments taken for coronal holes against coronal holes found, all models
 
 Usage: uv run python filament_test.py runs/community/predictions [more directories] [--output-dir runs/community]
 """
@@ -170,17 +171,47 @@ def draw(path, date, image, labels, panels, found):
                 for i, network in enumerate(hits):
                     ax.plot(row.x_arcsec + 45 * (i - (len(hits) - 1) / 2), row.y_arcsec - 60, "o", color=COLOURS[network],
                             markeredgecolor="black", markersize=10)
-        handles = [Line2D([], [], color=COLOURS[network], label=f"{NETWORKS[network]} ({run})") for network, run, _ in models]
+        handles = [Line2D([], [], color=COLOURS[network], lw=2, label=NETWORKS[network].split(",")[0]) for network, _, _ in models]
         if handles:
-            ax.legend(handles=handles, loc="lower left", fontsize=9, framealpha=0.6)
+            ax.legend(handles=handles, loc="lower left", fontsize=13, framealpha=0.7)
         ax.set_title(title, fontsize=13)
         ax.set_axis_off()
     fig.suptitle(
-        f"{date}: outlines of the predicted coronal holes. A dot under a filament name: that model has a coronal hole "
-        f"within {RADIUS} arcsec of it (dotted circle)",
-        fontsize=14,
+        f"AIA 193, {date}. Lines: coronal holes predicted by each model. A dot under a filament name (Fil): the model "
+        f"of that colour takes the filament for a coronal hole",
+        fontsize=15,
     )
     fig.savefig(path, dpi=70)
+    plt.close(fig)
+
+
+def overview(path, summary):
+    """All the models and the community methods: filaments taken for coronal holes against coronal holes found."""
+    fig, ax = plt.subplots(figsize=(11, 7.5), constrained_layout=True)
+    methods = summary[summary.kind == "community method"]
+    ax.scatter(methods.coronal_holes_percent, methods.filaments_percent, color="0.6", s=40, label="Community methods (Reiss et al. 2024)")
+    for row in methods.itertuples():
+        ax.annotate(row.network, (row.coronal_holes_percent, row.filaments_percent), xytext=(4, 4), textcoords="offset points",
+                    fontsize=8, color="0.4")
+    colours = {"union": "tab:red", "pruned SPoCA": "tab:green", "ACWE": "tab:blue"}
+    markers = {"U-Net": "o", "Res-UNet": "s", "Surya": "*"}
+    trained = summary[(summary.kind == "trained here") & (summary.target != TARGETS["acwe"])]
+    for row in trained.itertuples():
+        network, target = row.network.split(",")[0], row.target.split(",")[0]
+        hmi = row.inputs == "AIA 193 and HMI"
+        ax.scatter(row.coronal_holes_percent, row.filaments_percent, s=260 if network == "Surya" else 130, marker=markers[network],
+                   facecolor=colours[target] if not hmi else "white", edgecolor=colours[target], linewidth=2.5, zorder=3)
+    handles = [Line2D([], [], marker="o", ls="", color=c, markersize=10, label=f"Trained on {t}") for t, c in colours.items()]
+    handles += [Line2D([], [], marker=m, ls="", color="k", markersize=14 if n == "Surya" else 10, label=n) for n, m in markers.items()]
+    handles += [Line2D([], [], marker="o", ls="", markerfacecolor="white", markeredgecolor="k", markeredgewidth=2, markersize=10,
+                       label="Open symbol: AIA 193 + HMI magnetogram"),
+                Line2D([], [], marker="o", ls="", color="0.6", label="Community methods (Reiss et al. 2024)")]
+    ax.legend(handles=handles, loc="upper left", fontsize=10)
+    ax.set_xlabel("Named coronal holes found (% of 86)", fontsize=12)
+    ax.set_ylabel("Named filaments taken for coronal holes (% of 71)", fontsize=12)
+    ax.set_title("Community dataset, 29 images: better models are towards the bottom right", fontsize=13)
+    ax.grid(alpha=0.3)
+    fig.savefig(path, dpi=110)
     plt.close(fig)
 
 
@@ -278,8 +309,10 @@ def main():
                     models[network] = (network, run, probabilities[run][date])
             if "resunet_fixed" in models:  # the corrected Res-UNet replaces the first version
                 models.pop("resunet", None)
-            panels.append((f"Trained on {TARGETS[target]}, from {inputs}", list(models.values())))
+            title = f"Models trained on the {TARGETS[target].split(',')[0]} targets, input: {inputs.replace(' and ', ' + ')}"
+            panels.append((title, list(models.values())))
         draw(args.output_dir / "figures" / f"{date}.png", date, images[dates.index(date)], labels[labels.date == date], panels, found)
+    overview(args.output_dir / "overview.png", summary.reset_index())
     print(f"features.csv, runs.csv, summary.csv, calibration.csv and figures: {args.output_dir}")
 
 
