@@ -46,8 +46,8 @@ CHANNELS = ((AIA_193_MAX, 0), (HMI_MAX, -1))
 
 # Median and robust standard deviation (1.4826 times the median absolute deviation, which is
 # the standard deviation of a normal distribution) of each channel, scaled as above. They are
-# those of the disk pixels of the 112 training images of CH_Datasets (confidence 0.8) averaged
-# down to 512 pixels: 156.1 and 88.1 DN/s for AIA 193, -0.04 and 4.08 G for HMI. The median of
+# those of one set, all the disk pixels of the 112 training images of CH_Datasets (confidence
+# 0.8) averaged down to 512 pixels and pooled together (input_statistics.py computes them): 156.1 and 88.1 DN/s for AIA 193, -0.04 and 4.08 G for HMI. The median of
 # HMI is below the 0.1 G precision of the files and is taken as 0. From one image to another
 # the deviation of HMI changes by 10 %, and its ordinary standard deviation, set by the active
 # regions, from 8 to 55 G. A model standardizes its inputs with these (UNet.train --standardize).
